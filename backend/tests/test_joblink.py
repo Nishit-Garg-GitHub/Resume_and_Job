@@ -79,6 +79,14 @@ def test_closed_posting_is_said_plainly(public_dns):
         fetch("https://jobs.lever.co/acme/0b2c3d4e-1111-2222-3333-444455556666", _client(lambda req: httpx.Response(404)))
 
 
+def test_ashby_resolves_one_job_from_a_large_board_response(public_dns):
+    url = "https://jobs.ashbyhq.com/acme/0b2c3d4e-1111-2222-3333-444455556666"
+    board = {"jobs": [{"descriptionPlain": "x" * joblink.MAX_BYTES},
+                      {"jobUrl": url, "title": "Backend Intern", "descriptionPlain": LONG}]}
+    posting = fetch(url, _client(lambda req: httpx.Response(200, json=board)))
+    assert posting.source == "ashby" and posting.text == LONG
+
+
 def test_redirect_to_a_private_address_is_refused(public_dns):
     def h(req):
         return httpx.Response(302, headers={"location": "http://intranet.corp/secret"})

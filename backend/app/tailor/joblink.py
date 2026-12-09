@@ -27,6 +27,7 @@ from ..pipeline.sources import _strip_html
 from ..pipeline.sources.github_india import _ats
 
 MAX_BYTES = 2_000_000
+MAX_ASHBY_BOARD_BYTES = 24_000_000  # Ashby's public API returns the entire board, including all descriptions.
 MIN_TEXT = 400
 UA = "VerifiedPicks/1.0 (resume tailoring for a job link the user pasted)"
 NO_AUTOMATION = {"linkedin.com": "LinkedIn", "indeed.com": "Indeed", "indeed.co.in": "Indeed", "glassdoor.com": "Glassdoor",
@@ -55,27 +56,55 @@ def site_rule(host: str) -> str | None:
 def check_url(url: str) -> str:
     """Raise JobLinkError unless the URL is a public http(s) address. Returns the cleaned URL."""
     url = (url or "").strip()
-    u = urlsplit(url)
+    _public_addresses(url)
+    return url
+
+
+def _public_addresses(url: str) -> list[str]:
+    try:
+        u = urlsplit(url)
+        port = u.port
+    except ValueError as exc:
+        raise JobLinkError("Paste a valid job posting URL.") from exc
     if u.scheme not in ("http", "https") or not u.hostname:
         raise JobLinkError("That isn't a web link. Paste the job's full address, starting with https://")
-    if u.username or u.password or u.port not in (None, 80, 443):
+    if u.username or u.password or port not in (None, 80, 443):
         raise JobLinkError("That link can't be opened here. Paste the job's normal https:// address.")
     name = site_rule(u.hostname)
     if name:
         raise JobLinkError(f"{name} doesn't allow apps to read its pages automatically, so I won't fetch it. Open the posting, copy the job "
                            "description and paste it here, or paste the company's own careers-page link from its Apply button.")
     try:
-        infos = socket.getaddrinfo(u.hostname, u.port or (443 if u.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(u.hostname, port or (443 if u.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
     except socket.gaierror:
         raise JobLinkError(f"Couldn't find {u.hostname}. Check the link.") from None
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
+    addresses = list(dict.fromkeys(info[4][0] for info in infos))
+    for address in addresses:
+        ip = ipaddress.ip_address(address)
+        if not ip.is_global or ip.is_multicast:
             raise JobLinkError("That link points to a private or local address, which this app won't open.")
-    return url
+    if not addresses:
+        raise JobLinkError("The job posting host could not be resolved.")
+    return addresses
 
 
-def _get(client: httpx.Client, url: str, accept: str = "text/html,application/xhtml+xml") -> httpx.Response:
+class _PublicTransport(httpx.HTTPTransport):
+    """Connect to the exact address that passed validation and keep the original HTTPS identity."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        addresses = _public_addresses(str(request.url))
+        for address in addresses:
+            pinned = httpx.Request(request.method, request.url.copy_with(host=address), headers=request.headers,
+                                   stream=request.stream, extensions=request.extensions | {"sni_hostname": request.url.host})
+            try:
+                return super().handle_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if address == addresses[-1]:
+                    raise
+        raise JobLinkError("The job posting host could not be reached.")
+
+
+def _get(client: httpx.Client, url: str, accept: str = "text/html,application/xhtml+xml", max_bytes: int = MAX_BYTES) -> httpx.Response:
     """GET with every redirect hop re-checked and the body capped."""
     for _ in range(5):
         check_url(url)
@@ -83,14 +112,14 @@ def _get(client: httpx.Client, url: str, accept: str = "text/html,application/xh
             if r.is_redirect and r.headers.get("location"):
                 url = urljoin(url, r.headers["location"])
                 continue
-            body = b""
-            for chunk in r.iter_bytes():
-                body += chunk
-                if len(body) > MAX_BYTES:
+            body = bytearray()
+            for chunk in r.iter_bytes(chunk_size=64 * 1024):
+                body.extend(chunk)
+                if len(body) > max_bytes:
                     raise JobLinkError("That page is too large to read.")
             # the body is already decompressed: drop the encoding headers so it isn't decoded twice
             headers = {k: v for k, v in r.headers.items() if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")}
-            return httpx.Response(r.status_code, headers=headers, content=body, request=r.request)
+            return httpx.Response(r.status_code, headers=headers, content=bytes(body), request=r.request)
     raise JobLinkError("That link redirects too many times.")
 
 
@@ -102,7 +131,7 @@ def _from_ats(client: httpx.Client, url: str) -> Posting | None:
     kind, board, jid = a
     try:
         if kind == "lever":
-            r = client.get(f"https://api.lever.co/v0/postings/{board}/{jid}")
+            r = _get(client, f"https://api.lever.co/v0/postings/{board}/{jid}", "application/json")
             if r.status_code == 404:
                 raise JobLinkError("This posting is closed or was removed from the employer's Lever job board.")
             r.raise_for_status()
@@ -111,27 +140,27 @@ def _from_ats(client: httpx.Client, url: str) -> Posting | None:
             text = "\n".join([j.get("descriptionPlain") or "", lists, j.get("additionalPlain") or ""]).strip()
             return Posting(url, j.get("text", ""), board, (j.get("categories") or {}).get("location", ""), text, "lever")
         if kind == "greenhouse":
-            r = client.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{jid}")
+            r = _get(client, f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{jid}", "application/json")
             if r.status_code == 404:
                 raise JobLinkError("This posting is closed or was removed from the employer's Greenhouse job board.")
             r.raise_for_status()
             j = r.json()
             name = board
             try:
-                name = client.get(f"https://boards-api.greenhouse.io/v1/boards/{board}").json().get("name") or board
+                name = _get(client, f"https://boards-api.greenhouse.io/v1/boards/{board}", "application/json").json().get("name") or board
             except (httpx.HTTPError, ValueError):
                 pass
             return Posting(url, j.get("title", ""), name, (j.get("location") or {}).get("name", ""), _strip_html(j.get("content", "")), "greenhouse")
         if kind == "ashby":
-            r = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
+            r = _get(client, f"https://api.ashbyhq.com/posting-api/job-board/{board}", "application/json", MAX_ASHBY_BOARD_BYTES)
             r.raise_for_status()
-            j = next((x for x in r.json().get("jobs", []) if x.get("id") == jid), None)
+            j = next((x for x in r.json().get("jobs", []) if (x.get("id") or (x.get("jobUrl") or "").rstrip("/").rsplit("/", 1)[-1]) == jid), None)
             if j is None:
                 raise JobLinkError("This posting is closed or was removed from the employer's Ashby job board.")
             return Posting(url, j.get("title", ""), board, j.get("location", ""), j.get("descriptionPlain") or _strip_html(j.get("descriptionHtml", "")), "ashby")
         if kind == "workday":
             host, site = board.split("|")
-            r = client.get(f"https://{host}.myworkdayjobs.com/wday/cxs/{host.split('.')[0]}/{site}/{jid}", headers={"Accept": "application/json"})
+            r = _get(client, f"https://{host}.myworkdayjobs.com/wday/cxs/{host.split('.')[0]}/{site}/{jid}", "application/json")
             if r.status_code == 404:
                 raise JobLinkError("This posting is closed or was removed from the employer's Workday job board.")
             r.raise_for_status()
@@ -140,11 +169,13 @@ def _from_ats(client: httpx.Client, url: str) -> Posting | None:
             company = (d.get("hiringOrganization") or {}).get("name") or host.split(".")[0]
             return Posting(url, info.get("title", ""), company, info.get("location", ""), _strip_html(info.get("jobDescription", "")), "workday")
         if kind == "smartrecruiters":
-            r = client.get(f"https://api.smartrecruiters.com/v1/companies/{board}/postings/{jid}")
+            r = _get(client, f"https://api.smartrecruiters.com/v1/companies/{board}/postings/{jid}", "application/json")
             if r.status_code == 404:
                 raise JobLinkError("This posting is closed or was removed from the employer's SmartRecruiters job board.")
             r.raise_for_status()
             j = r.json()
+            if j.get("active") is False:
+                raise JobLinkError("This posting is closed on the employer's SmartRecruiters job board.")
             sec = (j.get("jobAd") or {}).get("sections") or {}
             text = "\n".join(_strip_html(str((sec.get(k) or {}).get("text", ""))) for k in ("jobDescription", "qualifications", "additionalInformation", "companyDescription"))
             return Posting(url, j.get("name", ""), (j.get("company") or {}).get("name") or board, (j.get("location") or {}).get("city", ""), text.strip(), "smartrecruiters")
@@ -245,7 +276,7 @@ def from_page_text(html: str, url: str) -> Posting | None:
 def fetch(url: str, client: httpx.Client | None = None) -> Posting:
     url = check_url(url)
     own = client is None
-    client = client or httpx.Client(timeout=15)
+    client = client or httpx.Client(timeout=10, trust_env=False, transport=_PublicTransport(verify=True, trust_env=False, limits=httpx.Limits(max_keepalive_connections=0)))
     try:
         p = _from_ats(client, url)
         if p is None:

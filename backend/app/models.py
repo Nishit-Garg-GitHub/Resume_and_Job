@@ -93,6 +93,13 @@ class User(Base):
     resume_links: Mapped[list] = mapped_column(JSON, default=list)  # clickable links from the last resume PDF, re-used when tailoring
 
 
+class VisitorSession(Base):
+    __tablename__ = "visitor_session"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[int] = mapped_column(Integer, index=True)
+
+
 class ProfileFact(Base):
     __tablename__ = "profile_fact"
 

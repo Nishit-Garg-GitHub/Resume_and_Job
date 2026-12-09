@@ -44,6 +44,13 @@ class Settings:
     stale_after_days: int = int(os.getenv("STALE_AFTER_DAYS", "150"))
     aging_after_days: int = int(os.getenv("AGING_AFTER_DAYS", "60"))
     verify_timeout_s: float = float(os.getenv("VERIFY_TIMEOUT_S", "8"))
+    availability_max_days: int = int(os.getenv("AVAILABILITY_MAX_DAYS", "7"))
+    relevance_min_coverage: float = float(os.getenv("RELEVANCE_MIN_COVERAGE", "0.22"))
+    relevance_min_skills: int = int(os.getenv("RELEVANCE_MIN_SKILLS", "2"))
+    ingestion_admin_token: str = os.getenv("INGESTION_ADMIN_TOKEN", "")
+    greenhouse_boards: list[str] = field(default_factory=lambda: _list("GREENHOUSE_BOARDS", ""))
+    lever_boards: list[str] = field(default_factory=lambda: _list("LEVER_BOARDS", ""))
+    ashby_boards: list[str] = field(default_factory=lambda: _list("ASHBY_BOARDS", ""))
     snapshot_path: Path = BASE_DIR / "data" / "indeed_snapshot.json"
     sample_resume_path: Path = BASE_DIR / "data" / "sample_resume.txt"
 

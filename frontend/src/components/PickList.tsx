@@ -19,7 +19,7 @@ export type Group = { head: string; picks: Pick[] };
 export default function PickList({ groups, selected, onSelect, marks, onMark }: {
   groups: Group[]; selected: number | null; onSelect: (id: number) => void; marks: number[]; onMark: (id: number) => void;
 }) {
-  if (!groups.some((g) => g.picks.length)) return <div className="empty">Nothing here. Show the set-aside listings to see why a job was removed, or widen your pay and work-mode settings.</div>;
+  if (!groups.some((g) => g.picks.length)) return <div className="empty">No picks in this view. Show set-aside jobs to see why listings were excluded. You can still tailor for a job by adding its employer link or description in chat.</div>;
   return (
     <div className="groups">
       {groups.filter((g) => g.picks.length).map((g) => (
@@ -41,7 +41,7 @@ export default function PickList({ groups, selected, onSelect, marks, onMark }: 
                 <button className={`bm ${marks.includes(p.id) ? "on" : ""}`} aria-pressed={marks.includes(p.id)} aria-label={marks.includes(p.id) ? `Remove ${p.title} from saved` : `Save ${p.title}`} onClick={() => onMark(p.id)}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill={marks.includes(p.id) ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z" /></svg>
                 </button>
-                <span className={`dot ${p.status === "closed" ? "bad" : ""}`} title={p.status === "closed" ? "No longer resolves at the source" : `Checked at the source: ${p.check_note}`} />
+                <span className={`dot ${p.status === "closed" ? "bad" : p.status === "unknown" ? "unknown" : ""}`} title={p.status === "unknown" ? "Availability unconfirmed" : p.check_note} />
               </li>
             ))}
           </ul>

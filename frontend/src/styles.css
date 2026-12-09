@@ -207,6 +207,15 @@ button.pill:hover { border-color: #cbc2b0; }
 .c-foot a.fbtn:first-child { border-color: transparent; color: var(--mute); padding-left: 0; }
 .menu { position: relative; } .menu-pop { position: absolute; right: 0; bottom: calc(100% + 6px); min-width: 190px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 4px; box-shadow: 0 8px 24px rgba(20, 20, 30, 0.12); display: grid; z-index: 6; }
 .menu-pop a, .menu-pop button { all: unset; cursor: pointer; padding: 8px 10px; border-radius: 8px; font-size: 13px; color: var(--ink); } .menu-pop a:hover, .menu-pop button:hover { background: #f3eee1; }
+.profile-menu { margin-top: auto; }
+.profile-menu .avatar { border: 0; cursor: pointer; }
+.profile-menu .menu-pop { left: calc(100% + 6px); right: auto; bottom: 0; }
+.profile-menu .menu-pop button:disabled { opacity: .6; cursor: default; }
+.dot.unknown { background: var(--mute); }
+@media (max-width: 800px) {
+  .profile-menu { margin-top: 0; }
+  .profile-menu .menu-pop { left: auto; right: 0; top: calc(100% + 6px); bottom: auto; }
+}
 .chat-col .chat { flex: 1; min-height: 0; } .chat-col .composer2 { position: sticky; bottom: 0; }
 .chat-col > .chat { padding-bottom: 12px; }
 

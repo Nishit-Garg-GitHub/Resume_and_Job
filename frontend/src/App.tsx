@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Focus } from "./api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, profiles, switchProfile, uid, type Focus } from "./api";
 import type { Inbox, Me } from "./types";
 import PickList, { useBookmarks, type Group } from "./components/PickList";
 import { Logo } from "./components/bits";
 import JobPane from "./components/JobPane";
 import ChatPanel from "./components/ChatPanel";
 import MasterChat from "./components/MasterChat";
+import { Menu } from "./components/Composer";
 
 type Pane = "open" | "wide" | "closed";
 const jobOf = (h: string) => { const m = /^#tailor-(\d+)$/.exec(h); return m ? Number(m[1]) : null; };
@@ -29,11 +30,22 @@ export default function App() {
   const [version, setVersion] = useState(0); // bump to refetch after profile changes
   const [focus, setFocus] = useState<Focus | null>(null); // set by the latest master-chat answer
   const marks = useBookmarks();
+  const loadId = useRef(0);
 
-  const load = useCallback(() => {
-    api.inbox(true).then(setInbox).catch((e) => setErr(String(e.message ?? e)));
-    api.me().then(setMe).catch(() => undefined);
+  const load = useCallback(async () => {
+    const id = ++loadId.current;
+    setErr(null);
+    try {
+      const [profile, picks] = await Promise.all([api.me(), api.inbox(true)]);
+      if (id === loadId.current) { setMe(profile); setInbox(picks); }
+    } catch (error) {
+      if (id === loadId.current) setErr((error as Error).message);
+    }
   }, []);
+  const profileChanged = useCallback(() => {
+    setInbox(null); setMe(null); setFocus(null); setSel(null); setSavedOnly(false); setShowAll(false);
+    return load();
+  }, [load]);
   useEffect(() => { load(); }, [load, version]);
   useEffect(() => { document.title = "Nishit · Verified Picks"; }, []);
   useEffect(() => {
@@ -64,6 +76,7 @@ export default function App() {
   const open = (id: number) => { setSel(id); setTab("picks"); if (pane === "closed") setPane("open"); };
   const doneTailor = useCallback(() => { setTailorJob(null); if (location.hash.startsWith("#tailor")) history.replaceState(null, "", "#picks"); }, []);
   const toChat = () => { setSel(null); setTab("chat"); };
+  const candidate = String(me?.facts.find((f) => f.field === "name")?.value.value ?? "No resume yet");
 
   return (
     <div className="shell">
@@ -81,10 +94,14 @@ export default function App() {
             {inbox && inbox.shown > 0 && <span className="count">{inbox.shown}</span>}
           </a>
         </nav>
-        <span className="avatar" title={`Profile: ${me?.facts.find((f) => f.field === "name")?.value.value ?? "no resume yet"}`}>{String(me?.facts.find((f) => f.field === "name")?.value.value ?? "?")[0].toUpperCase()}</span>
+        <div className="profile-menu">
+          <Menu label={`Profile: ${candidate}`} icon={me ? candidate[0].toUpperCase() : "?"} triggerClass="avatar">
+            {profiles().map((profile) => <button type="button" role="menuitem" key={profile.id} disabled={profile.id === uid()} onClick={() => switchProfile(profile.id)}>{profile.label}</button>)}
+          </Menu>
+        </div>
       </aside>
 
-      {err && <div className="banner bad">Couldn't reach the API: {err}. Is the backend running?</div>}
+      {err && <div className="banner bad" role="alert">Couldn't load your profile or picks. {err} <button className="btn" onClick={() => void load()}>Retry</button></div>}
 
       <main className={`work pane-${pane} tab-${tab} ${current ? "has-sel" : ""}`}>
           <div className="mtabs" role="tablist">
@@ -93,7 +110,7 @@ export default function App() {
           </div>
           <section className="panel chat-col" aria-label="Chat">
             <div className="mwrap" hidden={!!current}>
-              <MasterChat inbox={inbox} me={me} tailorJob={tailorJob} onTailorJobDone={doneTailor} onFocus={setFocus} onOpen={open} onShowAside={() => { setShowAll(true); setPane("open"); setTab("picks"); }} onChanged={() => setVersion((v) => v + 1)} />
+              <MasterChat inbox={inbox} me={me} tailorJob={tailorJob} onTailorJobDone={doneTailor} onFocus={setFocus} onOpen={open} onShowAside={() => { setShowAll(true); setPane("open"); setTab("picks"); }} onChanged={profileChanged} />
             </div>
             {current ? (
               <>
@@ -142,7 +159,8 @@ export default function App() {
                       )}
                     </div>
                   </header>
-                  <PickList groups={groups} selected={sel} onSelect={open} marks={marks.ids} onMark={marks.toggle} />
+                  {inbox ? <PickList groups={groups} selected={sel} onSelect={open} marks={marks.ids} onMark={marks.toggle} />
+                    : !err && <div className="empty" role="status">Loading your picks…</div>}
                 </>
               )}
             </section>

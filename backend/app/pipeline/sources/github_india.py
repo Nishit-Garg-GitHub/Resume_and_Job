@@ -81,19 +81,19 @@ def parse(md: str) -> tuple[list[dict], str]:
 
 def _ats(url: str) -> tuple[str, str, str] | None:
     """(kind, board, job id) for the ATSs with public job APIs."""
-    m = re.match(r"https://jobs\.lever\.co/([^/]+)/([0-9a-f-]{20,})", url)
+    m = re.match(r"https://jobs\.lever\.co/([\w.-]+)/([0-9a-f-]{20,})(?:[/?#]|$)", url)
     if m:
         return "lever", m.group(1), m.group(2)
-    m = re.match(r"https://(?:job-boards|boards)\.(?:eu\.)?greenhouse\.io/([^/]+)/jobs/(\d+)", url)
+    m = re.match(r"https://(?:job-boards|boards)\.(?:eu\.)?greenhouse\.io/([\w.-]+)/jobs/(\d+)(?:[/?#]|$)", url)
     if m:
         return "greenhouse", m.group(1), m.group(2)
-    m = re.match(r"https://jobs\.ashbyhq\.com/([^/]+)/([0-9a-f-]{20,})", url)
+    m = re.match(r"https://jobs\.ashbyhq\.com/([\w.-]+)/([0-9a-f-]{20,})(?:[/?#]|$)", url)
     if m:
         return "ashby", m.group(1), m.group(2)
-    m = re.match(r"https://([^./]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([^/]+)/(job/[^?#]+)", url)
+    m = re.match(r"https://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w.-]+)/(job/[^?#]+)", url)
     if m:
         return "workday", f"{m.group(1)}.{m.group(2)}|{m.group(3)}", m.group(4)
-    m = re.match(r"https://jobs\.smartrecruiters\.com/([^/]+)/(\d+)", url)
+    m = re.match(r"https://jobs\.smartrecruiters\.com/([\w.-]+)/(\d+)", url)
     if m:
         return "smartrecruiters", m.group(1), m.group(2)
     return None
@@ -138,7 +138,7 @@ def _fetch_ats(client: httpx.Client, kind: str, board: str, jid: str) -> tuple[s
             return "closed", None
         r.raise_for_status()
         for j in r.json().get("jobs", []):
-            if j.get("id") == jid:
+            if (j.get("id") or (j.get("jobUrl") or "").rstrip("/").rsplit("/", 1)[-1]) == jid and j.get("isListed", True):
                 return "open", (j.get("descriptionPlain") or _strip_html(j.get("descriptionHtml", ""))) or None
         return "closed", None  # the board is up and this id is not on it
     except (httpx.HTTPError, ValueError):

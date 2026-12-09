@@ -1,11 +1,24 @@
 """HTTP-level checks, including the two header problems found on app.tryelip.ai / alumini-api."""
+from contextlib import contextmanager
+from datetime import date
+from unittest.mock import patch
+
 from fastapi.testclient import TestClient
 
 from app.main import SECURITY_HEADERS, app
 
 
+class SnapshotDate(date):
+    @classmethod
+    def today(cls):
+        return cls(2026, 12, 10)
+
+
+@contextmanager
 def client():
-    return TestClient(app)
+    with patch("app.main.date", SnapshotDate), patch("app.services.picks.date", SnapshotDate), TestClient(app) as c:
+        assert c.post("/api/v1/session").status_code == 200
+        yield c
 
 
 def test_security_headers_on_every_response():
@@ -133,9 +146,10 @@ def test_tailor_with_only_a_resume_targets_the_best_real_picks():
     with client() as c:
         d = c.post("/api/v1/tailor", files={"resume": ("r.pdf", (root / "sample_resume_aarav.pdf").read_bytes(), "application/pdf")}).json()
         assert d["targets"] and all(t["score"] is not None for t in d["targets"])
-        assert d["files"]["resume"]["name"] == "Aarav_Mehta_Resume_Tailored.pdf"
+        assert d["job"]["id"] == d["targets"][0]["id"] and d["mode"] == "targeted"
+        assert d["files"]["resume"]["name"].startswith("Aarav_Mehta_Resume_")
         assert "Aarav Mehta" in d["tailored_text"] and "Applying for the the role" not in d["summary"]
-        # the throwaway profile used to rank jobs is gone
+        # A direct tailoring upload does not change the active profile.
         assert c.get("/api/v1/me/inbox").status_code == 200
 
 

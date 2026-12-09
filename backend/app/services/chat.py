@@ -32,7 +32,9 @@ def _messages(s: Session, thread_id: int) -> list[ChatMessage]:
 
 
 def thread_view(s: Session, user_id: str, job_id: int) -> dict:
-    t = thread_for(s, user_id, job_id)
+    t = s.scalar(select(ChatThread).where(ChatThread.user_id == user_id, ChatThread.canonical_job_id == job_id))
+    if t is None:
+        return {"job_id": job_id, "messages": []}
     msgs = _messages(s, t.id)
     by_msg: dict[int, list[dict]] = {}
     if msgs:

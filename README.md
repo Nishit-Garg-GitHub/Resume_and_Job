@@ -90,15 +90,17 @@ On the sample: exact-wording keyword match 40% → 78%, required keywords 9/12 �
 With `LLM_PROVIDER=groq` (or anthropic) the model proposes bullet rewrites and the same honesty rules validate each one.
 Also at `POST /api/v1/tailor` and inside the app's **Master chat**. Details: [docs/TAILORING.md](docs/TAILORING.md).
 
-Tailoring lives in the Master chat, so everything happens in one tab. On first open the chat asks for one thing, your
-resume PDF. It then reads the resume, finds the real open jobs it can most realistically get (top 5 by Hiring Potential,
-with full posting text), and tailors for those. The chat shows the tailored resume card (scores, the resume as an ATS
-reads it back, Download PDF / Match report), then reads the tailored resume into your profile and shows your picks, best
-chances first. Someone else's resume gets its own profile, so yours is not overwritten. **Tailor my resume for this job**
-on a job, or **Tailor resume for this job** on any card in the chat, tailors for that one job straight away, reusing the
-resume already uploaded (or the profile's). The card then shows what changed for that job: the posting's keywords now in the
-resume (renamed to its spelling, or implied, e.g. GitHub Actions -> CI/CD), the ones missing and not added, skills moved
-to the front, projects kept most-relevant-first and those left out, and each reworded bullet before and after.
+Master chat saves and activates a separate profile from the original PDF or text resume before requesting a tailored version.
+Picks use that original resume. Use the avatar to switch between profiles created in the same browser session.
+Automatic tailoring generates one resume for the top suitable job. Other eligible targets can each generate their own PDF.
+When no target qualifies, the result is labeled **General resume optimization** and explains how many listings were unavailable,
+missing employer descriptions, blocked by requirements or preferences, or had insufficient overlap. A failed tailoring request can
+be retried from the chat using the saved resume.
+
+Use **Tailor my resume for this job**, paste a supported employer URL or job description, or select **Upload a job description**
+in the chat's Actions menu. The result shows the ATS read-back, job-specific keyword evidence, and links to download the resume
+and match report. Automatic relevance weights tools shown in projects and experience against the posting's responsibilities and
+requirements. Related tools contribute partial credit. Set `RELEVANCE_MIN_COVERAGE` and `RELEVANCE_MIN_SKILLS` to tune selection.
 
 Keywords are grouped by **skill cluster** (DevOps & SRE, Databases, AI & ML ...) from a skill knowledge graph
 (`backend/app/data/skill_knowledge_graph.csv`, about 1,450 cluster links, 65 aliases). The graph also widens the vocabulary
@@ -106,11 +108,9 @@ from about 120 hand-checked skills to about 1,340, and marks a missing keyword w
 ("MySQL · you have PostgreSQL", "Azure · you have AWS"). That is a hint, never added to the resume. Details:
 [docs/TAILORING.md](docs/TAILORING.md#skill-knowledge-graph).
 
-The tailored resume is always **one page**, keeps every hyperlink from the uploaded PDF (contact links and each project's
-GitHub/demo links, still clickable) and every date, opens with a job-specific summary (the resume's own, tailored, or
-written from its facts if it has none), and keeps the resume's own skill categories with the posting's terms first.
-To fit one page it shrinks type a little, then leaves out the least relevant projects and bullets, and lists what it left
-out on the card. Details: [docs/TAILORING.md](docs/TAILORING.md#what-it-does).
+The web app targets one page and allows extra pages when needed to retain dates, metrics, projects, achievements and safe clickable
+links. Job-specific tailoring reorders existing evidence and uses recognized alternate spellings from the posting. General optimization
+focuses on ATS formatting. The standalone CLI also retains its compact layout option. [Tailoring details](docs/TAILORING.md#what-it-does)
 
 **Paste a job link** into the chat to tailor for any posting, not only the ones in your picks. The app reads the posting
 from the employer's own job board (Greenhouse, Lever, Ashby, Workday and SmartRecruiters public APIs, where a 404 means the
@@ -119,23 +119,28 @@ The card says which ("read via page (JobPosting data)"). LinkedIn, Indeed, Glass
 because their terms forbid automated access: the chat asks you to paste the description, or the company's own careers link
 from the Apply button. Pasting the description text (400+ characters) works the same way. Pages that only load with
 JavaScript, or need a login, get the same "paste the description" answer. The server only opens public http(s) addresses on
-ports 80/443, re-checks every redirect, and caps pages at 2 MB (`backend/app/tailor/joblink.py`).
+ports 80/443 and re-checks every redirect. Regular pages are capped at 2 MB. The public Ashby board API has a separate bounded
+limit because it returns the entire employer board in one response (`backend/app/tailor/joblink.py`).
 
 ## Hiring Potential
 
 Picks are ranked by **Hiring Potential**: how likely an application is to reach an interview, not only how well the resume matches. Nine weighted factors (technical fit 25%, experience 15%, freshness 15%, competition 10%, employer pattern 10%, education 10%, availability 5%, pay 5%, location 5%), hard eligibility first, unknown factors counted as average and shown as unknown, and a coverage figure on every score. It is a score, not a probability. Each job can record its outcome (applied / interview / offer / rejected) for later learning. Details: [docs/HIRING_POTENTIAL.md](docs/HIRING_POTENTIAL.md).
 
-## Real jobs from GitHub
+## Live job ingestion
 
-The app can ingest the public [sidtiwari98/india-tech-jobs](https://github.com/sidtiwari98/india-tech-jobs) list (ASAI, CC BY 4.0, rebuilt every morning from company career pages; about 500 early-career roles in India).
+The admin endpoint can refresh employer boards from Greenhouse, Lever and Ashby and ingest the public early-career India list from ASAI
+under CC BY 4.0. Add `GREENHOUSE_BOARDS`, `LEVER_BOARDS` or `ASHBY_BOARDS` in the server environment to configure boards for `"live"`.
+The API also accepts explicit board names per request. [ASAI source repository](https://github.com/sidtiwari98/india-tech-jobs)
 
 ```bash
-curl -X POST localhost:8765/api/v1/pipeline/run -H 'Content-Type: application/json' -d '{"sources":["github_india"]}'   # about 30 s
+curl -X POST http://127.0.0.1:8000/api/v1/pipeline/run \
+  -H "Authorization: Bearer ${INGESTION_ADMIN_TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"sources":["live"],"roles":["ai_ml","data_science","product","backend","full_stack"]}'
 ```
 
-- The list has no job text, so for roles on Workday, Lever, Greenhouse, Ashby or SmartRecruiters (about 190 of 514) the employer's own public job-board API is called for the full description. A 404 there marks the role closed. Other roles keep only what the list says and show a "to check" item: "the posting's own requirements weren't read".
+- The list has no job text. For supported employers, the Workday, Lever, Greenhouse, Ashby or SmartRecruiters adapter checks the listing and fetches its description. Records without a positive employer check stay unverified and appear only in the set-aside view.
 - The list's years bracket ("2-4 yrs") is written into the description as a quoted line, so the experience requirement is grounded. A Senior/Lead/Principal/Manager title with no stated years is screened as 3+ years and says it was inferred.
-- Bulk ingest uses the rules reader (instant, no model). Add `"use_model": true` to read with the configured model.
+- Ingestion is disabled until `INGESTION_ADMIN_TOKEN` is set. Refresh boards outside app startup before `AVAILABILITY_MAX_DAYS` elapses. Ingestion uses the rules reader by default. Add `"use_model": true` to use the configured model during that run.
 - Credit stays on every job from this source (job pane, API response). Each post belongs to its employer.
 
 ## What happens to a listing
@@ -157,7 +162,11 @@ company", two stipends of ₹1,000 and ₹2,000, an IIT/NIT/IIIT-only role and a
 ## API
 
 Route shapes follow Elip's own (`/api/v1/me`, `/me/inbox`, `/resumes`, `/jobs/...`) so they can be compared directly.
-Auth is a stub (`X-User-Id` header, default `demo`); put real sessions in front before deploying.
+Call `POST /api/v1/session` and keep the HttpOnly cookie before writing or uploading. `X-User-Id` selects a profile inside that
+visitor session. A resume upload with `create_profile=true` returns the new selector as `profile`. The public sample remains available
+for read-only browsing. Visitor sessions are browser-bound and use a secure cookie over HTTPS. Existing shared profiles under the old
+header-only scheme are kept in the database and separated from public access. Each resume or job description file is limited to 5 MB
+and 20 PDF pages. Startup loads only the bundled fixtures with the offline reader when needed.
 
 | Method | Path | |
 |---|---|---|
@@ -169,14 +178,14 @@ Auth is a stub (`X-User-Id` header, default `demo`); put real sessions in front 
 | GET | `/api/v1/jobs/{id}` | one job judged for this user: verdicts, quotes, warnings, trace |
 | GET / POST | `/api/v1/jobs/{id}/chat` | the job's own thread |
 | POST | `/api/v1/me/claims/{id}` | `save` (stored as self_reported) or `dismiss` |
-| POST | `/api/v1/pipeline/run` | admin: re-ingest snapshot / Greenhouse boards / Lever companies |
+| POST | `/api/v1/pipeline/run` | admin bearer token required. Refresh snapshot, employer ATS boards or the GitHub source |
 
 Interactive docs at http://localhost:8000/docs.
 
 ## Tests
 
 ```bash
-make test           # 157 backend tests
+make test           # backend tests
 make e2e            # drives the real app in Chrome; screenshots in scripts/screens/
 ```
 

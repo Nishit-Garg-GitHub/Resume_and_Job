@@ -1,8 +1,6 @@
 """Profile = a list of facts, each with a source. Nothing reaches it without one."""
 from __future__ import annotations
 
-import io
-
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -53,10 +51,10 @@ def pdf_to_text(data: bytes) -> str:
     return pdf_text(data)
 
 
-def ingest_resume(s: Session, user_id: str, text: str, reader: Reader) -> dict:
+def ingest_resume(s: Session, user_id: str, text: str, reader: Reader, links: list[dict] | None = None) -> dict:
     """Parse a resume. Fields without verbatim evidence are dropped and listed, never stored."""
-    u = get_user(s, user_id)
     out = reader.parse_resume(text) or {}
+    u = get_user(s, user_id)
     stored, dropped = [], []
     s.execute(delete(ProfileFact).where(ProfileFact.user_id == user_id, ProfileFact.source == "resume"))
     for k in SCALARS:
@@ -88,9 +86,11 @@ def ingest_resume(s: Session, user_id: str, text: str, reader: Reader) -> dict:
         else:
             dropped.append(f"skill: {sk['name']}")
     flags = [f"Check your resume: {f['issue']}" for f in (out.get("flags") or []) if isinstance(f, dict) and grounded(f.get("evidence"), text)]
-    u.resume_text, u.unconfirmed = text, dropped + flags
+    u.resume_text, u.unconfirmed, u.resume_links = text, dropped + flags, links or []
     s.commit()
-    return {"stored": stored, "skills": n_sk, "dropped": dropped, "flags": flags, "reader": reader.name}
+    name = out.get("name") or {}
+    return {"stored": stored, "skills": n_sk, "dropped": dropped, "flags": flags, "reader": reader.name,
+            "candidate": name.get("value") if "name" in stored else None}
 
 
 def add_skill(s: Session, user_id: str, name: str, source: str = "user") -> ProfileFact:

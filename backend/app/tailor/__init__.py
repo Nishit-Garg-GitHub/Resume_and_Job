@@ -50,26 +50,36 @@ def _claude():
     return None, ""
 
 
-def run(resume: bytes | str, jd: bytes | str, company: str = "", role: str = "", confirmed: list[str] | None = None,
+def run(resume: bytes | str, jd: bytes | str | None, company: str = "", role: str = "", confirmed: list[str] | None = None,
         max_pages: int = 1, resume_filename: str = "resume.pdf", jd_filename: str = "jd.pdf", use_claude: bool | None = None,
-        links: list[dict] | None = None) -> Output:
+        links: list[dict] | None = None, preserve_content: bool = False) -> Output:
     """`links`: the clickable links of the resume's original PDF, when the resume is given as text (a saved profile)."""
     resume_text = read_any(resume, resume_filename) if isinstance(resume, (bytes, bytearray)) else clean(resume)
-    jd_text = read_any(jd, jd_filename) if isinstance(jd, (bytes, bytearray)) else clean(jd)
+    jd_text = read_any(jd, jd_filename) if isinstance(jd, (bytes, bytearray)) else clean(jd or "")
     original = parse(resume_text)
     if isinstance(resume, (bytes, bytearray)) and bytes(resume[:4]) == b"%PDF":
         links_mod.assign(original, pdf_links(bytes(resume)))  # clickable links go back on the same words
     elif links:
         links_mod.assign(original, links)
-    job = analyze(jd_text, title=role, company=company)
-    client, model = _claude() if use_claude is not False else (None, "")
-    res = tailor(original, job, confirmed=confirmed, claude=client, model=model)
-    tag = _slug(company or ("Tailored" if job.title == "the role" else job.title))
+    general = jd is None
+    job = analyze(jd_text, title="General resume optimization" if general else role, company="" if general else company)
+    client, model = _claude() if use_claude is not False and not general and not preserve_content else (None, "")
+    res = tailor(original, job, confirmed=None if general else confirmed, claude=client, model=model,
+                 preserve_content=preserve_content, general=general)
+    tag = _slug("General" if general else company or ("Tailored" if job.title == "the role" else job.title))
     names = {"resume": f"{_slug(original.name)}_Resume_{tag}.pdf", "report": f"{_slug(original.name)}_Match_Report_{tag}.pdf"}
-    pdf, pages = render.resume_pdf(res.resume, max_pages=max_pages, dropped=res.dropped)
+    pdf, pages = render.resume_pdf(res.resume, max_pages=max_pages, dropped=res.dropped, preserve_content=preserve_content)
+    if preserve_content and original.source_links:
+        got = set(atscheck.pdf_uris(pdf))
+        missing = list(dict.fromkeys(link["uri"] for link in original.source_links if link["uri"] not in got))
+        if missing:
+            res.resume.other.setdefault("Links", []).extend(missing)
+            for uri in missing:
+                res.resume.links[uri] = uri
+            pdf, pages = render.resume_pdf(res.resume, max_pages=max_pages, preserve_content=True)
     chk = atscheck.check(pdf, res.resume, job, pages, max_pages, names["resume"], original=original)
     before, after = atscheck.coverage(resume_text, job), atscheck.coverage(chk["text"], job)
     scores = {"before_exact": before["exact"], "after_exact": after["exact"], "before_any": before["any"], "after_any": after["any"],
               "before_req": before["req"], "after_req": after["req"]}
-    report = render.report_pdf(res, scores, chk, names)
+    report = render.report_pdf(res, scores, chk, names, general=general)
     return Output(pdf, report, names["resume"], names["report"], res, scores, chk)

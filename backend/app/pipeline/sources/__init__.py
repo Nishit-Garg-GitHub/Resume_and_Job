@@ -51,11 +51,11 @@ def greenhouse(board_token: str, client: httpx.Client) -> tuple[list[RawListing]
     r = client.get(f"https://boards-api.greenhouse.io/v1/boards/{board_token}/jobs", params={"content": "true"})
     r.raise_for_status()
     out = []
-    for j in r.json().get("jobs", []):
-        updated = (j.get("updated_at") or "")[:10]
+    for j in r.json()["jobs"]:
+        published = (j.get("first_published") or "")[:10]
         out.append(RawListing("greenhouse", str(j["id"]), j.get("title", ""), board_token, (j.get("location") or {}).get("name", ""),
                               _strip_html(unescape(j.get("content", ""))), j.get("absolute_url", ""),
-                              date.fromisoformat(updated) if updated else None, {"id": j["id"], "board": board_token}))
+                              date.fromisoformat(published) if published else None, {"id": j["id"], "board": board_token}))
     return out, {x.source_id for x in out}
 
 
@@ -70,5 +70,21 @@ def lever(company: str, client: httpx.Client) -> tuple[list[RawListing], set[str
         lists = "\n".join(f"{x.get('text', '')}\n{_strip_html(x.get('content', ''))}" for x in j.get("lists", []))
         out.append(RawListing("lever", j["id"], j.get("text", ""), company, (j.get("categories") or {}).get("location", ""),
                               (j.get("descriptionPlain") or "") + "\n" + lists + "\n" + (j.get("additionalPlain") or ""),
-                              j.get("hostedUrl", ""), posted, {"id": j["id"], "company": company}))
+                              j.get("hostedUrl", ""), posted, {"id": j["id"], "board": company, "company": company}))
     return out, {x.source_id for x in out}
+
+
+def ashby(board: str, client: httpx.Client) -> tuple[list[RawListing], set[str]]:
+    response = client.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}").raise_for_status()
+    out = []
+    for job in response.json()["jobs"]:
+        url = job.get("jobUrl") or ""
+        jid = job.get("id") or url.rstrip("/").rsplit("/", 1)[-1]
+        if not job.get("isListed", True) or not jid or not url or not job.get("title"):
+            continue
+        posted = (job.get("publishedAt") or "")[:10]
+        location = job.get("location") or ("Remote" if job.get("isRemote") else "")
+        description = job.get("descriptionPlain") or _strip_html(job.get("descriptionHtml", ""))
+        out.append(RawListing("ashby", jid, job["title"], board, location, description, url,
+                              date.fromisoformat(posted) if posted else None, {"id": jid, "board": board}))
+    return out, {job.source_id for job in out}

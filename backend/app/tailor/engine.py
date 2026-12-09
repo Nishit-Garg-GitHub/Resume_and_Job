@@ -114,7 +114,8 @@ def _strengthen(text: str) -> tuple[str, list[str]]:
     return text, []
 
 
-def offline_rewrite(text: str, kws: dict[str, Keyword], allowed: set[str], surfaced: set[str], already: set[str] = frozenset()) -> tuple[str, list[str]]:
+def offline_rewrite(text: str, kws: dict[str, Keyword], allowed: set[str], surfaced: set[str], already: set[str] = frozenset(),
+                    preserve_content: bool = False) -> tuple[str, list[str]]:
     notes: list[str] = []
     out = text
     # 1. JD spelling for tools this bullet already names
@@ -132,6 +133,8 @@ def offline_rewrite(text: str, kws: dict[str, Keyword], allowed: set[str], surfa
             return m.group(0)
 
         out = sk.pattern.sub(sub, out)
+    if preserve_content:
+        return (out, notes) if nums(out) == nums(text) else (text, [])
     # 2. at most one honest implication per bullet, at the end of the clause that names the tool
     present = skills_in(out)
     for name, kw in sorted(kws.items(), key=lambda x: -x[1].weight):
@@ -185,7 +188,8 @@ def claude_bullets(client, model: str, jd: JobDescription, entry: Entry, allowed
 
 
 # ------------------------------------------------------------------ main
-def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = None, claude=None, model: str = "") -> TailorResult:
+def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = None, claude=None, model: str = "",
+           preserve_content: bool = False, general: bool = False) -> TailorResult:
     r = copy.deepcopy(resume)
     kws = {k.name: k for k in jd.keywords}
     body = r.raw_text
@@ -200,7 +204,8 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
         conf |= set(hit) if hit else {c.strip()}
     conf -= have
     supported = have | set(implied) | conf
-    res = TailorResult(r, jd, [], supported, reader=(getattr(claude, "label", None) or f"anthropic:{model}") if claude else "offline-rules")
+    using_model = claude is not None and not preserve_content
+    res = TailorResult(r, jd, [], supported, reader=(getattr(claude, "label", None) or f"anthropic:{model}") if using_model else "offline-rules")
 
     surfaced: set[str] = set()
     for section in (r.experience, r.projects):
@@ -208,13 +213,14 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
             own = skills_in(entry_text(e))
             allowed = own | set(kb.implied_by(own))
             proposals = {}
-            if claude is not None and e.bullets:
+            if claude is not None and e.bullets and not preserve_content:
                 try:
                     proposals = claude_bullets(claude, model, jd, e, allowed, kws)
                 except Exception as ex:  # network/API trouble: fall back, note it once
                     res.rejected.append(("(all bullets)", "", f"Model call failed: {type(ex).__name__}"))
             for i, b in enumerate(e.bullets):
-                safe, notes = offline_rewrite(b.original, kws, allowed, surfaced, have)
+                safe, notes = (b.original, []) if preserve_content and b.links else offline_rewrite(
+                    b.original, kws, allowed, surfaced, have, preserve_content)
                 text = safe
                 if i in proposals:
                     why = validate(b.original, proposals[i], allowed)
@@ -229,7 +235,7 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
                     res.bullet_changes.append((b.original, text, notes))
             e.bullets.sort(key=lambda x: -x.score)
             e.score = score(entry_text(e) + " " + " ".join(b.text for b in e.bullets), kws)
-            if e.section == "projects" and e.tech:
+            if e.section == "projects" and e.tech and not preserve_content:
                 items = [t.strip() for t in e.tech.split(",") if t.strip()]
                 def rank(t: str) -> float:
                     return -max((kws[n].weight for n in kb.find(t) if n in kws), default=0)
@@ -245,7 +251,10 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
     r.projects.sort(key=lambda e: -e.score)
 
     r.skills = build_skills(r, kws, supported, conf)
-    r.summary, how = build_summary(r, jd, kws, supported, resume.summary, claude, model)
+    if preserve_content and resume.summary:
+        r.summary, how = resume.summary, "Kept the original summary."
+    else:
+        r.summary, how = build_summary(r, jd, kws, supported, resume.summary, None if preserve_content else claude, model, general)
     res.summary_note = how
 
     for k in jd.keywords:
@@ -444,7 +453,7 @@ def _model_summary(client, model: str, r: Resume, jd: JobDescription, original: 
 
 
 def build_summary(r: Resume, jd: JobDescription, kws: dict[str, Keyword], supported: set[str], original: str = "",
-                  claude=None, model: str = "") -> tuple[str, str]:
+                  claude=None, model: str = "", general: bool = False) -> tuple[str, str]:
     """A job-specific summary. If the resume has one, it is kept and tailored: its sentences in their order, tools in the
     posting's spelling, and a closing line naming the role and the matching skills it didn't mention. If not, one is written from
     the resume's own facts. A model, if configured, may rewrite it, under the same rules (no new numbers or skills)."""
@@ -456,7 +465,7 @@ def build_summary(r: Resume, jd: JobDescription, kws: dict[str, Keyword], suppor
     interned = all(re.search(r"intern", e.title, re.I) for e in _work(r) if e.title)
     exp = (f"{months} months of {'internship ' if interned else ''}experience" + (f" ({' and '.join(kinds[:2])})" if kinds else "")) if months else ""
     who = _who(r)
-    role = "" if jd.title == "the role" and not jd.company else f"the {jd.title} role{(' at ' + jd.company) if jd.company else ''}"
+    role = "" if general or (jd.title == "the role" and not jd.company) else f"the {jd.title} role{(' at ' + jd.company) if jd.company else ''}"
 
     if claude is not None:
         try:
@@ -483,4 +492,4 @@ def build_summary(r: Resume, jd: JobDescription, kws: dict[str, Keyword], suppor
     if top:
         s1 += f", working with {_join(top)}"
     s2 = f"Applying for {role}." if role else ""
-    return f"{s1}. {s2}".strip(), "written for this role from your resume's facts (your resume had no summary)"
+    return f"{s1}. {s2}".strip(), ("Written from your resume's facts." if general else "written for this role from your resume's facts (your resume had no summary)")

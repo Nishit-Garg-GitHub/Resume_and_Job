@@ -7,21 +7,29 @@ so the two can be compared endpoint by endpoint. Differences are the fixes:
   * CORS lists origins explicitly, with credentials; never "*"
   * every response carries CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy
 
-Auth is a stub: X-User-Id header (default "demo"). Swap in real sessions before production.
 """
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import date
+import io
+import re
+import secrets
+from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, selectinload
 
 from . import db
+from .access import (MAX_FILE_BYTES, MAX_TEXT_CHARS, PUBLIC_DEMO, ApiWriteLimits,
+                     current_user, profile_id, require_admin, require_visitor, start_session)
 from .config import settings
 from .llm import get_reader
+from .llm.offline import OfflineReader
 from .models import CanonicalJob, ProfileFact, User
 from .pipeline import run as pipeline_run
 from .pipeline.sources import snapshot
@@ -29,6 +37,7 @@ from .services import master as master_svc
 from .services import chat as chat_svc
 from .services import picks as picks_svc
 from .services import profile as profile_svc
+from .services.relevance import ResumeEvidence, readable
 
 API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 PAGE_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
@@ -44,12 +53,12 @@ SECURITY_HEADERS = {
 
 def seed(session: Session) -> None:
     """First run: load the Indeed snapshot and give the demo user the sample resume."""
-    reader = get_reader()
+    reader = OfflineReader()
     if not session.scalar(select(func.count()).select_from(CanonicalJob)):
         pipeline_run.run(session, snapshot(settings.snapshot_path), reader)
-    profile_svc.get_user(session, "demo")
-    if not session.scalar(select(func.count()).select_from(ProfileFact).where(ProfileFact.user_id == "demo")):
-        profile_svc.ingest_resume(session, "demo", settings.sample_resume_path.read_text(encoding="utf-8"), reader)
+    demo = profile_svc.get_user(session, PUBLIC_DEMO)
+    if not demo.resume_text:
+        profile_svc.ingest_resume(session, PUBLIC_DEMO, settings.sample_resume_path.read_text(encoding="utf-8"), reader)
 
 
 @asynccontextmanager
@@ -61,8 +70,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Verified Picks API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(ApiWriteLimits)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
-                   allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-User-Id"])
+                   allow_methods=["GET", "POST", "PATCH", "DELETE"], allow_headers=["Content-Type", "X-User-Id", "Authorization"])
+app.post("/api/v1/session")(start_session)
 
 
 @app.middleware("http")
@@ -72,12 +83,9 @@ async def security_headers(request: Request, call_next):
         resp.headers.setdefault(k, v)
     if not request.url.path.startswith("/api/"):
         resp.headers["Content-Security-Policy"] = PAGE_CSP  # the web app itself
+    else:
+        resp.headers["Cache-Control"] = "no-store"
     return resp
-
-
-def current_user(x_user_id: str | None = Header(default=None), s: Session = Depends(db.get_session)) -> User:
-    uid = (x_user_id or "demo").strip()[:64] or "demo"
-    return profile_svc.get_user(s, uid)
 
 
 # ------------------------------------------------------------------ schemas
@@ -99,9 +107,11 @@ class ClaimIn(BaseModel):
 
 
 class RunIn(BaseModel):
-    sources: list[str] = ["snapshot"]
-    greenhouse: list[str] = []
-    lever: list[str] = []
+    sources: list[Literal["snapshot", "github_india", "greenhouse", "lever", "ashby", "live"]] = Field(default_factory=lambda: ["snapshot"], max_length=6)
+    greenhouse: list[str] = Field(default_factory=list, max_length=10)
+    lever: list[str] = Field(default_factory=list, max_length=10)
+    ashby: list[str] = Field(default_factory=list, max_length=10)
+    roles: list[Literal["ai_ml", "data_science", "product", "backend", "full_stack"]] = Field(default_factory=list, max_length=5)
     github_limit: int | None = Field(default=None, ge=1, le=2000)  # for "github_india": read only the first N rows
     use_model: bool = False  # bulk ingest uses the rules reader; the model reads on demand in chat
 
@@ -131,22 +141,49 @@ def set_prefs(body: Prefs, user: User = Depends(current_user), s: Session = Depe
 
 @app.post("/api/v1/resumes")
 async def upload_resume(file: UploadFile | None = File(default=None), text: str | None = Form(default=None),
+                        create_profile: bool = Form(default=False), token: str = Depends(require_visitor),
                         user: User = Depends(current_user), s: Session = Depends(db.get_session)):
-    if file is not None:
-        data = await file.read()
-        if len(data) > 5_000_000:
-            raise HTTPException(413, "Resume must be under 5 MB")
-        is_pdf = (file.filename or "").lower().endswith(".pdf") or data[:4] == b"%PDF"
-        content = profile_svc.pdf_to_text(data) if is_pdf else data.decode("utf-8", "replace")
-        if is_pdf:
-            from .tailor.pdftext import pdf_links
+    content, links = await _read_document(file, text, "resume")
+    selector = secrets.token_urlsafe(18) if create_profile or user.id == PUBLIC_DEMO else None
+    uid = profile_id(token, selector) if selector else user.id
+    result = await run_in_threadpool(profile_svc.ingest_resume, s, uid, content, OfflineReader(), links)
+    return result | {"profile": selector}
 
-            user.resume_links = pdf_links(data)  # kept so tailoring from the saved resume keeps them clickable
+
+def _document_text(data: bytes, name: str, label: str) -> tuple[str, list[dict]]:
+    from .tailor.pdftext import pdf_links, read_any
+
+    is_pdf = data[:4] == b"%PDF"
+    if not is_pdf and not name.lower().endswith(".txt"):
+        raise HTTPException(422, f"Upload a readable PDF or plain-text {label}.")
+    try:
+        if is_pdf:
+            from pypdf import PdfReader
+
+            pdf = PdfReader(io.BytesIO(data))
+            if pdf.is_encrypted or len(pdf.pages) > 20:
+                raise HTTPException(422, f"Upload an unlocked {label} PDF with at most 20 pages.")
+        return read_any(data, "document.pdf" if is_pdf else "document.txt"), pdf_links(data) if is_pdf and label == "resume" else []
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Couldn't read the {label}. Try a text-based PDF or a plain-text file.") from exc
+
+
+async def _read_document(file: UploadFile | None, text: str | None, label: str) -> tuple[str, list[dict]]:
+    links: list[dict] = []
+    if file is not None:
+        data = await file.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(413, f"Each {label} file must be under 5 MB.")
+        content, links = await run_in_threadpool(_document_text, data, file.filename or "", label)
     else:
         content = (text or "").strip()
-    if len(content) < 80:
-        raise HTTPException(422, "Couldn't read enough text from that resume")
-    return profile_svc.ingest_resume(s, user.id, content, get_reader())
+    if len(content) > MAX_TEXT_CHARS:
+        raise HTTPException(413, f"The {label} has too much text.")
+    if len(content) < 80 or (label == "job description" and not readable(content)):
+        raise HTTPException(422, f"Couldn't read enough text from that {label}. Try a text-based PDF or paste the text.")
+    return content, links
 
 
 @app.get("/api/v1/sample/resume")
@@ -236,36 +273,48 @@ def claim(claim_id: int, body: ClaimIn, user: User = Depends(current_user), s: S
     return {"id": c.id, "status": c.status, "item": c.item}
 
 
-def _auto_targets(s: Session, r_bytes: bytes, r_name: str, k: int = 5) -> list[tuple[CanonicalJob, int]]:
-    """Read the resume into a throwaway profile, rank every real job for it, keep the top k that have the employer's own text."""
-    import hashlib
+def _resume_profile(text: str) -> dict:
+    parsed = OfflineReader().parse_resume(text)
+    profile = {key: (parsed.get(key) or {}).get("value") for key in profile_svc.SCALARS}
+    return profile | {"skills": parsed.get("skills") or [], "experience": parsed.get("experience") or []}
 
-    from .llm.offline import NO_POSTING_TEXT, OfflineReader
-    from .models import ProfileFact
-    from .tailor.pdftext import read_any
 
-    text = read_any(r_bytes, r_name)
-    uid = "tailor-" + hashlib.sha1(text.encode()).hexdigest()[:12]
-    try:
-        profile_svc.ingest_resume(s, uid, text, OfflineReader())
-        box = picks_svc.inbox(s, profile_svc.get_user(s, uid), False)
-        out = []
-        for p in box["picks"]:
-            tech = next((f["value"] for f in p["potential"]["factors"] if f["key"] == "technical"), None)
-            if p["label"] == "not_eligible" or p["potential"]["score"] is None or tech is None or tech < 0.5:
-                continue  # only jobs whose named skills this resume mostly shows
-            j = s.get(CanonicalJob, p["id"])
-            if j and NO_POSTING_TEXT not in j.description and len(j.description) > 300:
-                out.append((j, p["potential"]["score"]))
-            if len(out) >= k:
-                break
-        return out
-    finally:  # the throwaway profile never outlives the request
-        s.execute(delete(ProfileFact).where(ProfileFact.user_id == uid))
-        u = s.get(User, uid)
-        if u is not None:
-            s.delete(u)
-        s.commit()
+def _auto_targets(s: Session, user: User, text: str, saved: bool, k: int = 5) -> tuple[list, dict]:
+    """Rank single-job targets and count each reason a listing did not qualify."""
+    from .pipeline.verify import confirmed_open
+
+    report = dict(checked=0, unavailable=0, missing_description=0, eligibility_conflicts=0,
+                  eligibility_unconfirmed=0, insufficient_overlap=0, suitable=0)
+    if saved:
+        profile = profile_svc.profile_dict(s, user.id)
+    else:
+        profile = _resume_profile(text)
+    evidence = ResumeEvidence.from_text(text)
+    jobs = s.scalars(select(CanonicalJob).options(selectinload(CanonicalJob.requirements), selectinload(CanonicalJob.listings))).all()
+    stats, today = picks_svc.outcome_stats(s), date.today()
+    ranked = []
+    for job in jobs:
+        report["checked"] += 1
+        if not confirmed_open(job, today) or (job.posted_on and (today - job.posted_on).days > settings.stale_after_days):
+            report["unavailable"] += 1
+            continue
+        if not readable(job.description):
+            report["missing_description"] += 1
+            continue
+        pick = picks_svc.judge(job, user, profile, today, stats, evidence=evidence)
+        if pick["set_aside"] and pick["set_aside"] != "insufficient_overlap":
+            report["eligibility_conflicts"] += 1
+            continue
+        if pick["label"] == "check":
+            report["eligibility_unconfirmed"] += 1
+            continue
+        if pick["set_aside"] == "insufficient_overlap":
+            report["insufficient_overlap"] += 1
+            continue
+        ranked.append((job, pick["potential"]["score"] or 0, pick["relevance"]))
+    report["suitable"] = len(ranked)
+    ranked.sort(key=lambda item: (-item[1], -item[2], item[0].id))
+    return [(job, score) for job, score, _ in ranked[:k]], report
 
 
 @app.post("/api/v1/tailor")
@@ -273,64 +322,66 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
                         jd_text: str | None = Form(default=None), job_id: int | None = Form(default=None),
                         company: str = Form(default=""), role: str = Form(default=""), confirm: str = Form(default=""),
                         pages: int = Form(default=1), use_saved_resume: bool = Form(default=False), job_url: str | None = Form(default=None),
-                        user: User = Depends(current_user), s: Session = Depends(db.get_session)):
-    """Resume (PDF/text, or the one saved on the profile) + optional JD (PDF, text, or a pick's id) -> tailored resume PDF + report PDF.
-    With no JD, the target is the top real picks for this resume."""
+                        general: bool = Form(default=False), user: User = Depends(current_user), s: Session = Depends(db.get_session)):
+    """Generate one tailored resume, or a general optimization if no automatic target qualifies."""
     import base64
 
-    targets: list = []
-    link = None
     from .tailor import run as tailor_run
 
-    saved_links = None
+    saved = resume is None and use_saved_resume and bool(user.resume_text)
     if resume is not None:
-        r_bytes, r_name = await resume.read(), resume.filename or "resume.pdf"
-        if r_bytes[:4] == b"%PDF":
-            from .tailor.pdftext import pdf_links
-
-            user.resume_links = pdf_links(r_bytes)
-            s.commit()
-    elif use_saved_resume and user.resume_text:
-        r_bytes, r_name = user.resume_text.encode(), "resume.txt"
-        saved_links = user.resume_links or None
+        r_text, links = await _read_document(resume, None, "resume")
+        r_name = resume.filename or "resume.pdf"
+    elif saved:
+        r_text, links, r_name = user.resume_text, user.resume_links or [], "resume.txt"
     else:
         raise HTTPException(422, "Upload a resume or save one on your profile first")
-    if job_id is not None:
-        j = s.get(CanonicalJob, job_id)
-        if j is None:
-            raise HTTPException(404, "Job not found")
-        jd, j_name, company, role = f"{j.title}\n{j.description}".encode(), "jd.txt", company or j.company, role or j.title
-    elif job_url and job_url.strip():
-        import asyncio
 
+    targets, diagnostics, job, link = [], None, None, None
+    target_count = sum((job_id is not None, bool(job_url and job_url.strip()), jd_file is not None, jd_text is not None, general))
+    if target_count > 1:
+        raise HTTPException(422, "Choose one job, job description or URL per request.")
+    if job_id is not None:
+        job = s.get(CanonicalJob, job_id)
+        if job is None:
+            raise HTTPException(404, "Job not found")
+        pick = picks_svc.judge(job, user, profile_svc.profile_dict(s, user.id) if saved else _resume_profile(r_text))
+        if pick["set_aside"] in {"closed", "unverified", "stale", "pay_to_work", "not_eligible"}:
+            raise HTTPException(422, pick["set_aside_text"] + ". Choose another posting.")
+        if not readable(job.description):
+            raise HTTPException(422, "This job has no readable employer description. Upload or paste the description to tailor for it.")
+    elif job_url and job_url.strip():
         from .tailor import joblink
 
+        if len(job_url) > 2000:
+            raise HTTPException(422, "That job URL is too long.")
         try:
-            post = await asyncio.to_thread(joblink.fetch, job_url.strip()[:2000])
-        except joblink.JobLinkError as e:
-            raise HTTPException(422, str(e))
-        jd, j_name = f"{post.title}\n{post.text}".encode(), "jd.txt"
+            post = await run_in_threadpool(joblink.fetch, job_url.strip())
+        except (joblink.JobLinkError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        jd = post.text
         company, role = company or post.company, role or post.title
         link = {"url": post.url, "source": post.source, "location": post.location}
-    elif jd_file is not None:
-        jd, j_name = await jd_file.read(), jd_file.filename or "jd.pdf"
-    elif jd_text and len(jd_text.strip()) > 80:
-        jd, j_name = jd_text.encode(), "jd.txt"
-    else:
-        # no job given: tailor to the real jobs this resume can realistically get (top picks by Hiring Potential)
-        targets = _auto_targets(s, r_bytes, r_name)
-        if not targets:
-            raise HTTPException(422, "No open job with a readable description fits this resume yet. Load real jobs first.")
-        jd = "\n\n".join(f"{j.title}\n{j.description}" for j, _ in targets).encode()
-        j_name, company, role = "jd.txt", "", "the role"
-    if len(r_bytes) > 5_000_000 or len(jd) > 5_000_000:
-        raise HTTPException(413, "Files must be under 5 MB")
+    elif jd_file is not None or jd_text is not None:
+        jd, _ = await _read_document(jd_file, jd_text, "job description")
+        link = {"url": None, "source": "description file" if jd_file else "pasted text", "location": ""}
+    elif not general:
+        targets, diagnostics = await run_in_threadpool(_auto_targets, s, user, r_text, saved)
+        job = targets[0][0] if targets else None
+        general = job is None
+
+    if job is not None:
+        jd = f"{job.title}\n{job.description}"
+        company, role = job.company, job.title
+    elif general:
+        jd = None
+
     try:
-        out = tailor_run(r_bytes, jd, company=company.strip()[:80], role=role.strip()[:120],
-                         confirmed=[x.strip() for x in confirm.split(",") if x.strip()][:30], max_pages=max(1, min(pages, 3)),
-                         resume_filename=r_name, jd_filename=j_name, links=saved_links)
-    except ValueError as e:
-        raise HTTPException(422, f"Couldn't read the resume: {e}")
+        out = await run_in_threadpool(tailor_run, r_text, jd, company=company.strip()[:80], role=role.strip()[:120],
+                                      confirmed=[x.strip() for x in confirm.split(",") if x.strip()][:30],
+                                      max_pages=max(1, min(pages, 3)), links=links, preserve_content=True)
+    except ValueError as exc:
+        raise HTTPException(422, f"Couldn't read the resume: {exc}") from exc
     res = out.result
     from .tailor import kb
     from .tailor.engine import entry_text, skills_in
@@ -340,10 +391,10 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
                 for e in res.resume.projects]
     projects += [{"title": d.removeprefix("Project: ").split(" (")[0], "kept": False, "matches": []} for d in res.dropped if d.startswith("Project: ")]
     return {
-        "job": ({"id": job_id, "title": role, "company": company} if job_id is not None
-                else {"id": None, "title": res.jd.title, "company": res.jd.company, **link} if link
-                else {"id": None, "title": res.jd.title, "company": res.jd.company, "url": None, "source": "pasted text", "location": ""} if not targets
-                else None),
+        "mode": "general" if general else "targeted",
+        "diagnostics": diagnostics,
+        "job": ({"id": job.id, "title": role, "company": company} if job is not None
+                else {"id": None, "title": res.jd.title, "company": res.jd.company, **link} if link else None),
         "projects": projects,
         "files": {"resume": {"name": out.resume_name, "pdf_base64": base64.b64encode(out.resume_pdf).decode()},
                   "report": {"name": out.report_name, "pdf_base64": base64.b64encode(out.report_pdf).decode()}},
@@ -359,36 +410,56 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
     }
 
 
-@app.post("/api/v1/pipeline/run")
+@app.post("/api/v1/pipeline/run", dependencies=[Depends(require_admin)])
 def run_pipeline(body: RunIn, s: Session = Depends(db.get_session)):
-    """Admin: re-ingest. Greenhouse/Lever need outbound network access."""
+    """Refresh permitted public employer boards and the optional credited GitHub source."""
     import httpx
 
-    from .pipeline.sources import greenhouse, lever
+    from .pipeline.sources import ashby, github_india, greenhouse, lever
 
-    listings, live = [], {"greenhouse": set(), "lever": set()}
+    sources = set(body.sources)
+    if "live" in sources:
+        sources.update({"greenhouse", "lever", "ashby", "github_india"})
+    boards = [(source, board, adapter) for source, requested, configured, adapter in (
+        ("greenhouse", body.greenhouse, settings.greenhouse_boards, greenhouse),
+        ("lever", body.lever, settings.lever_boards, lever),
+        ("ashby", body.ashby, settings.ashby_boards, ashby),
+    ) for board in dict.fromkeys(requested or (configured if source in sources else []))]
+    if len(boards) > 30 or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", board) for _, board, _ in boards):
+        raise HTTPException(422, "Provide up to 30 valid ATS board names.")
+
+    listings, errors, complete = [], [], {}
+    live = {"greenhouse": set(), "lever": set(), "ashby": set()}
     if "snapshot" in body.sources:
         listings += list(snapshot(settings.snapshot_path))
-    with httpx.Client(timeout=20) as c:
-        for t in body.greenhouse:
-            got, ids = greenhouse(t, c)
-            listings += got
-            live["greenhouse"] |= ids
-        for t in body.lever:
-            got, ids = lever(t, c)
-            listings += got
-            live["lever"] |= ids
-    reader = get_reader()
-    if "github_india" in body.sources:
-        from .llm.offline import OfflineReader
-        from .pipeline.sources import github_india
-
-        with httpx.Client(timeout=20, follow_redirects=True, headers={"User-Agent": "VerifiedPicksBot/1.0 (+liveness check)"}) as c:
-            listings += github_india.load(c, limit=body.github_limit)
-        if not body.use_model:
-            reader = OfflineReader()
-    rep = pipeline_run.run(s, listings, reader, live)
-    return rep.__dict__ | ({"attribution": __import__("app.pipeline.sources.github_india", fromlist=["x"]).ATTRIBUTION} if "github_india" in body.sources else {})
+    with httpx.Client(timeout=settings.verify_timeout_s, trust_env=False) as client:
+        for source, board, adapter in boards:
+            try:
+                rows, ids = adapter(board, client)
+            except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+                errors.append(f"{source}/{board}: {type(exc).__name__}")
+                continue
+            listings.extend(rows)
+            complete[source, board] = ids
+            live[source].update(ids)
+        if "github_india" in sources:
+            try:
+                listings += github_india.load(client, limit=body.github_limit)
+            except (httpx.HTTPError, ValueError) as exc:
+                errors.append(f"github_india: {type(exc).__name__}")
+    role_patterns = {
+        "ai_ml": r"\b(ai|ml|llm|nlp|machine learning|computer vision|artificial intelligence|applied scientist)\b",
+        "data_science": r"\b(data scien\w*|data analy\w*|decision scien\w*|statistician)\b",
+        "product": r"\b(product (?:manag\w*|analyst|owner|operations|intern)|associate product)\b",
+        "backend": r"\b(back[ -]?end|server[ -]side|api engineer)\b",
+        "full_stack": r"\bfull[ -]?stack\b",
+    }
+    if body.roles:
+        patterns = [role_patterns[key] for key in body.roles]
+        listings = [row for row in listings if any(re.search(pattern, row.title, re.I) for pattern in patterns)]
+    rep = pipeline_run.run(s, listings, get_reader() if body.use_model else OfflineReader(), live, complete_boards=complete)
+    rep.errors[:0] = errors
+    return rep.__dict__ | ({"attribution": github_india.ATTRIBUTION} if "github_india" in sources else {})
 
 
 # ------------------------------------------------------------------ web app (built frontend), same origin

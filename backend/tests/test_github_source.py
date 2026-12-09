@@ -54,7 +54,7 @@ def test_liveness_uses_the_employer_board_when_it_has_one():
     ok = verify_listing("github_india", "https://x", {"ats": "lever", "ats_status": "open", "generated": "2026-12-07 07:42 UTC"})
     assert ok.status == "open" and "Confirmed on the employer's lever job board" in ok.note
     listed = verify_listing("github_india", "https://x", {"ats": None, "ats_status": "unknown", "generated": "2026-12-07 07:42 UTC"})
-    assert listed.status == "open" and "india-tech-jobs" in listed.note
+    assert listed.status == "unknown" and "india-tech-jobs" in listed.note
 
 
 def test_senior_titles_are_screened_even_when_the_list_says_entry_level():

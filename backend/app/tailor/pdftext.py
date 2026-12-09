@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import re
+from urllib.parse import urlsplit
 
 _LIGS = {"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl", " ": " ", " ": " ", " ": " ", "​": ""}
 _BULLETS = "•●▪◦‣∙⁃○■□➢➤►✓"
@@ -48,14 +49,20 @@ def pdf_links(data: bytes) -> list[dict]:
                     continue
                 words = page.extract_words(x_tolerance=1.5, y_tolerance=3)
                 for h in links:
+                    uri = h["uri"].strip()
+                    try:
+                        if urlsplit(uri).scheme.lower() not in {"http", "https", "mailto"} or any(ord(c) < 32 for c in uri):
+                            continue
+                    except ValueError:
+                        continue
                     inside = [w for w in words if h["x0"] - 1 <= (w["x0"] + w["x1"]) / 2 <= h["x1"] + 1
                               and h["top"] - 2 <= (w["top"] + w["bottom"]) / 2 <= h["bottom"] + 2]
                     if not inside:
-                        out.append({"anchor": "", "uri": h["uri"], "line": ""})
+                        out.append({"anchor": "", "uri": uri, "line": ""})
                         continue
                     mid = (inside[0]["top"] + inside[0]["bottom"]) / 2
                     line = sorted((w for w in words if abs((w["top"] + w["bottom"]) / 2 - mid) < 3), key=lambda w: w["x0"])
-                    out.append({"anchor": clean(" ".join(w["text"] for w in inside)), "uri": h["uri"].strip(),
+                    out.append({"anchor": clean(" ".join(w["text"] for w in inside)), "uri": uri,
                                 "line": clean(" ".join(w["text"] for w in line))})
         return out
     except Exception:

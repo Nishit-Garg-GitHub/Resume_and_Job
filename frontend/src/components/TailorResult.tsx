@@ -103,37 +103,53 @@ function Changes({ out }: { out: TailorOut }) {
 }
 
 /** The tailoring result as a chat card: scores, the resume itself, downloads, and (optionally) a picks button. */
-export function TailoredCard({ out, onPicks, busy }: { out: TailorOut; onPicks?: () => void; busy?: boolean }) {
+export function TailoredCard({ out, onPicks, onTarget, busy }: { out: TailorOut; onPicks?: () => void; onTarget?: (target: TailorOut["targets"][number]) => void; busy?: boolean }) {
   const [full, setFull] = useState(false);
   const urls = useMemo(() => ({ resume: pdfUrl(out.files.resume.pdf_base64), report: pdfUrl(out.files.report.pdf_base64) }), [out]);
   useEffect(() => () => { URL.revokeObjectURL(urls.resume); URL.revokeObjectURL(urls.report); }, [urls]);
   const fails = out.ats_check.filter((c) => !c.ok);
   const kept = out.ats_check.filter((c) => c.ok && /links from your PDF|dates kept|^\d+ page/.test(c.text)).map((c) => c.text.replace(/ \(target \d+\)/, ""));
+  const general = out.mode === "general";
+  const diagnostic = out.diagnostics;
+  const alternatives = out.targets.filter((target) => target.id !== out.job?.id);
   return (
     <div className="tcard">
       <div>
-        <b>{out.candidate}: {out.job ? <>tailored for {out.job.title}{out.job.company ? ` at ${out.job.company}` : ""}</> : "tailored resume"}</b>
+        <b>{out.candidate}: {out.job ? <>tailored for {out.job.title}{out.job.company ? ` at ${out.job.company}` : ""}</> : "general resume optimization"}</b>
         {out.job?.url && <p className="small muted">From <a href={out.job.url} target="_blank" rel="noopener noreferrer">the posting</a>{out.job.location ? ` · ${out.job.location}` : ""} · read via {out.job.source}</p>}
         <p className="small muted">
-          Job keywords in exact wording {out.scores.before_exact.toFixed(0)}% → {out.scores.after_exact.toFixed(0)}% ·
+          {!general && <>Job keywords in exact wording {out.scores.before_exact.toFixed(0)}% → {out.scores.after_exact.toFixed(0)}% · </>}
           ATS read-back <b className={fails.length ? "bad" : "ok"}>{fails.length ? `${fails.length} to fix` : "passed"}</b>
           {kept.length > 0 && <> · {kept.join(" · ")}</>}
-          {out.targets.length > 0 && <> · tailored for {out.targets.length} real job{out.targets.length === 1 ? "" : "s"}</>}
+
         </p>
-        {fails.length > 0 && <ul className="ats-fails small bad">{fails.map((c) => <li key={c.text}>{c.text}: fix this in your resume</li>)}</ul>}
-        {out.targets.length > 0 && (
+        {fails.length > 0 && <ul className="ats-fails small bad">{fails.map((c) => <li key={c.text}>{c.text}</li>)}</ul>}
+        {general && <p className="small muted">General ATS formatting and readability review. Choose a job or add its description for a job-specific match report.</p>}
+        {diagnostic && <details className="small">
+          <summary>{diagnostic.suitable ? `${diagnostic.suitable} suitable jobs of ${diagnostic.checked} checked` : `No suitable job found across ${diagnostic.checked} listings`}</summary>
+          <ul>
+            <li>{diagnostic.unavailable} closed, stale or unverified</li>
+            <li>{diagnostic.missing_description} without a readable employer description</li>
+            <li>{diagnostic.eligibility_conflicts} with eligibility, safety or preference conflicts</li>
+            <li>{diagnostic.eligibility_unconfirmed} with requirements still to confirm</li>
+            <li>{diagnostic.insufficient_overlap} with insufficient resume overlap</li>
+          </ul>
+        </details>}
+        {alternatives.length > 0 && onTarget && (
           <ul className="small targets">
-            {out.targets.map((t) => <li key={t.id}><span className="pot hi">{t.score}</span> {t.title} · {t.company}</li>)}
+            {alternatives.map((target) => <li key={target.id}><button type="button" className="btn" disabled={busy} onClick={() => onTarget(target)}>
+              Tailor for {target.title} at {target.company}
+            </button></li>)}
           </ul>
         )}
       </div>
-      <Changes out={out} />
+      {!general && <Changes out={out} />}
       <div className={`tprev${full ? " full" : ""}`}><Preview text={out.tailored_text} /></div>
       <div className="inline">
         <a className="btn pri" href={urls.resume} download={out.files.resume.name}>Download PDF</a>
         <a className="btn" href={urls.report} download={out.files.report.name}>Match report</a>
         <button type="button" className="btn" onClick={() => setFull(!full)}>{full ? "Show less" : "Show full resume"}</button>
-        {onPicks && <button type="button" className="btn" disabled={busy} onClick={onPicks}>Show my picks from this resume</button>}
+        {onPicks && <button type="button" className="btn" disabled={busy} onClick={onPicks}>Show my picks</button>}
       </div>
     </div>
   );

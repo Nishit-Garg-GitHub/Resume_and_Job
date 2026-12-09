@@ -174,7 +174,8 @@ def _build(r, base: float, tight: int = 0) -> tuple[bytes, int]:
 FITS = [(10.6, 0), (10.2, 0), (9.8, 0), (9.8, 1), (9.4, 1), (9.4, 2), (9.0, 2)]
 
 
-def resume_pdf(r, max_pages: int = 1, dropped: list[str] | None = None, jd_keywords: set[str] | None = None) -> tuple[bytes, int]:
+def resume_pdf(r, max_pages: int = 1, dropped: list[str] | None = None, jd_keywords: set[str] | None = None,
+               preserve_content: bool = False) -> tuple[bytes, int]:
     """Render it to fit the page limit without losing anything if possible: shrink type and spacing first. Only if it still
     doesn't fit, leave out what matters least for this job, in this order, re-checking after each:
       1. a project that matches nothing in the job (never the top two);
@@ -186,6 +187,8 @@ def resume_pdf(r, max_pages: int = 1, dropped: list[str] | None = None, jd_keywo
         data, n = _build(r, base, tight)
         if n <= max_pages:
             return data, n
+    if preserve_content:
+        return data, n
     base, tight = FITS[-1]
     unit = f"to fit {max_pages} page{'s' if max_pages > 1 else ''}"
 
@@ -216,7 +219,7 @@ def resume_pdf(r, max_pages: int = 1, dropped: list[str] | None = None, jd_keywo
 
 
 # ------------------------------------------------------------------ report
-def report_pdf(res, scores: dict, check: dict, files: dict) -> bytes:
+def report_pdf(res, scores: dict, check: dict, files: dict, general: bool = False) -> bytes:
     buf = io.BytesIO()
     st = {
         "t": ParagraphStyle("t", fontName="Helvetica-Bold", fontSize=16, leading=20),
@@ -227,7 +230,8 @@ def report_pdf(res, scores: dict, check: dict, files: dict) -> bytes:
     }
     blue, red, amb = colors.HexColor("#1d2bd8"), colors.HexColor("#c4281c"), colors.HexColor("#9a5b00")
     jd = res.jd
-    f: list = [Paragraph(escape(f"Match report: {res.resume.name} → {jd.title}{' at ' + jd.company if jd.company else ''}"), st["t"]),
+    heading = f"General resume optimization: {res.resume.name}" if general else f"Match report: {res.resume.name} → {jd.title}{' at ' + jd.company if jd.company else ''}"
+    f: list = [Paragraph(escape(heading), st["t"]),
                Paragraph(escape(f"Tailored by {res.reader}. Output: {files.get('resume', '')}"), st["s"]), Spacer(1, 8)]
 
     def bar(label, before, after):
@@ -236,7 +240,10 @@ def report_pdf(res, scores: dict, check: dict, files: dict) -> bytes:
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("FONT", (1, 0), (-1, -1), "Helvetica-Bold", 10)]))
         return t
 
-    f.append(Paragraph("Keyword match", st["h"]))
+    if general:
+        f.append(Paragraph("ATS formatting and readability review. Select a specific job to compare its keywords.", st["b"]))
+    else:
+        f.append(Paragraph("Keyword match", st["h"]))
     rows = [["", "Before", "After"],
             ["Weighted JD keywords, exact wording", f"{scores['before_exact']:.0f}%", f"{scores['after_exact']:.0f}%"],
             ["Weighted JD keywords, any wording", f"{scores['before_any']:.0f}%", f"{scores['after_any']:.0f}%"],
@@ -244,10 +251,12 @@ def report_pdf(res, scores: dict, check: dict, files: dict) -> bytes:
     t = Table(rows, colWidths=[90 * mm, 35 * mm, 35 * mm])
     t.setStyle(TableStyle([("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 9), ("FONT", (0, 1), (-1, -1), "Helvetica", 9.5), ("FONT", (2, 1), (2, -1), "Helvetica-Bold", 10),
                            ("TEXTCOLOR", (2, 1), (2, -1), blue), ("LINEBELOW", (0, 0), (-1, 0), 0.5, colors.grey), ("ALIGN", (1, 0), (-1, -1), "RIGHT"), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-    f += [t, Paragraph("Exact wording matters for older ATS filters; any wording reflects what a recruiter or a modern ATS would recognise. "
-                       "Missing keywords are not added unless you confirm you have them, so 100% isn't always the honest maximum.", st["s"])]
+    if not general:
+        f += [t, Paragraph("Exact wording matters for older ATS filters; any wording reflects what a recruiter or a modern ATS would recognise. "
+                           "Missing keywords are not added unless you confirm you have them, so 100% isn't always the honest maximum.", st["s"])]
 
-    f.append(Paragraph("Every keyword in the job description", st["h"]))
+    if not general:
+        f.append(Paragraph("Every keyword in the job description", st["h"]))
     label = {"present": ("In your resume", blue), "renamed": ("In your resume, now in the JD's spelling", blue), "implied": ("Shown by related skill", blue),
              "confirmed": ("You confirmed it: added to Skills", amb), "missing": ("Missing: add only if true", red)}
     rows = [["Keyword (JD spelling)", "Importance", "Status", "Evidence"]]

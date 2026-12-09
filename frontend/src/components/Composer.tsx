@@ -17,7 +17,7 @@ export function Composer({ value, onChange, onSend, busy, placeholder, label, fo
 }
 
 /** Small popover menu used by the "Actions" button. Closes on outside click or Escape. */
-export function Menu({ label, icon, children }: { label: string; icon?: ReactNode; children: ReactNode }) {
+export function Menu({ label, icon, children, triggerClass }: { label: string; icon?: ReactNode; children: ReactNode; triggerClass?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -29,7 +29,7 @@ export function Menu({ label, icon, children }: { label: string; icon?: ReactNod
   }, [open]);
   return (
     <div className="menu" ref={ref}>
-      <button type="button" className="fbtn" aria-expanded={open} onClick={() => setOpen(!open)}>{icon}{label}</button>
+      <button type="button" className={triggerClass ?? "fbtn"} aria-label={label} title={triggerClass ? label : undefined} aria-expanded={open} onClick={() => setOpen(!open)}>{icon}{triggerClass ? null : label}</button>
       {open && <div className="menu-pop" role="menu" onClick={() => setOpen(false)}>{children}</div>}
     </div>
   );

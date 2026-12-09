@@ -45,6 +45,8 @@ def _v(verdict: str) -> float:
 
 
 def technical(job: dict) -> Factor:
+    if job.get("relevance") is not None:
+        return Factor("technical", job["relevance"], "Weighted resume evidence against the posting's duties and requirements. Demonstrated skills carry more weight than related tools.")
     js, got = job["skills"], job["matched_skills"]
     if not js:
         return Factor("technical", None, "The posting names no skills we can check.")
@@ -70,10 +72,11 @@ def freshness(job: dict) -> Factor:
         return Factor("freshness", None, "No posting date in any source.")
     v = 1.0 if age <= 7 else 0.8 if age <= 14 else 0.6 if age <= 30 else 0.35 if age <= 60 else 0.15
     note = (job.get("check_note") or "")
-    live = note.startswith("Confirmed on the employer's")
+    live = job["status"] == "open" and note.startswith(("Confirmed on the employer's", "In the "))
     if live:
         v = min(1.0, v + 0.1)
-    return Factor("freshness", v, f"Posted {age} day{'s' if age != 1 else ''} ago" + ("; confirmed open on the employer's own job board today." if live else "."))
+    checked = (job.get("last_checked_at") or "")[:10]
+    return Factor("freshness", v, f"Posted {age} day{'s' if age != 1 else ''} ago" + (f". Confirmed on the employer's job board on {checked}." if live and checked else "."))
 
 
 def competition(job: dict) -> Factor:

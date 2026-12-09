@@ -5,11 +5,14 @@ const BASE = import.meta.env.VITE_API_BASE ?? "";
 // Which profile this browser is working in. Each profile has its own resume, picks, chat and skills.
 const UID_KEY = "vp_uid";
 const PROFILES_KEY = "vp_profiles";
+const SCOPE_KEY = "vp_session_scope";
+let activeProfile: string | undefined;
 export interface ProfileRef { id: string; label: string }
 /** What the latest master-chat answer narrowed the picks to ("remote or hybrid · in Delhi NCR"), in its order. */
 export interface Focus { label: string; ids: number[] }
 
 export function uid(): string {
+  if (activeProfile) return activeProfile;
   try { return localStorage.getItem(UID_KEY) || "demo"; } catch { return "demo"; }
 }
 export function profiles(): ProfileRef[] {
@@ -31,8 +34,40 @@ export function switchProfile(id: string) {
   location.reload();
 }
 
+export function activateProfile(profile: ProfileRef) {
+  activeProfile = profile.id;
+  saveProfile(profile);
+  try { localStorage.setItem(UID_KEY, profile.id); } catch { /* storage blocked */ }
+}
+
+let session: Promise<void> | undefined;
+function ensureSession(): Promise<void> {
+  session ??= fetch(BASE + "/api/v1/session", { method: "POST", credentials: "include" }).then(async (r) => {
+    if (!r.ok) throw new Error("Couldn't start a private session. Try again.");
+    const { scope } = await r.json() as { scope: string };
+    try {
+      if (localStorage.getItem(SCOPE_KEY) !== scope) {
+        activeProfile = undefined;
+        localStorage.removeItem(UID_KEY);
+        localStorage.removeItem(PROFILES_KEY);
+        localStorage.setItem(SCOPE_KEY, scope);
+      }
+    } catch { /* storage blocked */ }
+  }).catch((error) => { session = undefined; throw error; });
+  return session;
+}
+
 async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const r = await fetch(BASE + path, { credentials: "include", ...init, headers: { ...(init.headers as Record<string, string> | undefined), "X-User-Id": uid() } });
+  await ensureSession();
+  const selector = uid();
+  const send = () => fetch(BASE + path, { credentials: "include", ...init, headers: { ...(init.headers as Record<string, string> | undefined), "X-User-Id": selector } });
+  let r = await send();
+  if (r.status === 401) {
+    session = undefined;
+    await ensureSession();
+    if (selector !== uid()) throw new Error("This profile belongs to a previous browser session. Upload the resume again to continue.");
+    r = await send();
+  }
   if (!r.ok) {
     let msg = `${r.status}`;
     try {
@@ -52,6 +87,8 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 export interface TailorOut {
+  mode: "targeted" | "general";
+  diagnostics: { checked: number; unavailable: number; missing_description: number; eligibility_conflicts: number; eligibility_unconfirmed: number; insufficient_overlap: number; suitable: number } | null;
   files: { resume: { name: string; pdf_base64: string }; report: { name: string; pdf_base64: string } };
   scores: { before_exact: number; after_exact: number; before_any: number; after_any: number; before_req: [number, number]; after_req: [number, number] };
   reader: string;
@@ -90,10 +127,11 @@ export const api = {
   prefs: (p: { min_pay_month?: number; work_modes?: string[] }) => req("/api/v1/me/prefs", json("PATCH", p)),
   addSkill: (name: string) => req("/api/v1/me/skills", json("POST", { name })),
   removeSkill: (id: number) => req(`/api/v1/me/skills/${id}`, { method: "DELETE" }),
-  resume: (file: File | null, text: string) => {
+  resume: (file: File | null, text: string, createProfile = false) => {
     const f = new FormData();
     if (file) f.append("file", file);
     else f.append("text", text);
-    return req<{ stored: string[]; skills: number; dropped: string[]; flags: string[]; reader: string }>("/api/v1/resumes", { method: "POST", body: f });
+    f.append("create_profile", String(createProfile));
+    return req<{ stored: string[]; skills: number; dropped: string[]; flags: string[]; reader: string; candidate: string | null; profile: string | null }>("/api/v1/resumes", { method: "POST", body: f });
   },
 };

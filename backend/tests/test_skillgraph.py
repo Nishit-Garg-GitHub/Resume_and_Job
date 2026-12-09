@@ -87,6 +87,7 @@ def test_related_skills_are_shown_and_never_written_into_the_resume():
 
 def test_tailor_api_returns_clusters_and_related_skills():
     with TestClient(app) as c:
+        assert c.post("/api/v1/session").status_code == 200
         d = c.post("/api/v1/tailor", files={"resume": ("asha.txt", RESUME.encode(), "text/plain")}, data={"jd_text": JD * 2},
                    headers={"X-User-Id": "test-skillgraph"}).json()
     kw = {k["name"]: k for k in d["keywords"]}
