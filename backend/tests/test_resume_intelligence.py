@@ -72,6 +72,8 @@ def test_deloitte_style_regression_and_hyperlink_destinations():
     ("Supported two engineers who developed tests.", "Developed tests and supported two engineers in production."),
     ("Built dashboards using PostgreSQL.", "Built dashboards using MySQL."),
     ("Converted Figma designs into reusable Next.js components.", "Transformed Figma mockups into a library of reusable Next.js components."),
+    ("Updated reusable page templates using React and CSS.", "Refactored page templates with React and CSS to create reusable components."),
+    ("Reduced API calls using centralized Axios interceptors.", "Reduced API calls by centralizing Axios interceptors."),
     ("Reduced API calls by about 20%.", "Reduced API calls by 20%."),
     ("Built 15+ websites and a prototype for 2+ projects.", "Built 15+ projects and a prototype for 2+ websites."),
 ])

@@ -25,6 +25,8 @@ CLAIMS = (
     r"\b(?:optimized|improved|reduced|increased|accelerated|scaled|benchmarked|trained|fine-tuned|tested|automated)\b",
     r"\b(?:solo|independently|solely|end-to-end|company-wide|mission-critical|high-availability)\b",
     r"\b(?:library|platform|microservices?|datacenter|data lake|architecture|framework|design system)\b",
+    r"\b(?:refactor(?:ed|ing)?|rewrote|rearchitected|overhauled)\b",
+    r"\b(?:across (?:the|an|our|their|entire|all) (?:application|platform|organization|team|company|system|enterprise)|style-consistent|centralizing)\b",
     r"\b(?:pursuing|expected|graduated|completed|certified)\b",
     r"\b(?:not|never|without|assisted|supported|contributed|helped|prototype|pilot)\b",
 )
@@ -91,8 +93,14 @@ def _new_claims(original: str, candidate: str) -> list[str]:
         {"assisted", "supported", "contributed", "helped"}, {"reduced", "decreased"},
     )
     before_words = set(_tokens(before))
-    flagged = {hit for pattern in CLAIMS for hit in re.findall(pattern, after) if hit not in before_words}
+    flagged = {hit for pattern in CLAIMS for hit in re.findall(pattern, after)
+               if not re.search(rf"(?<!\w){re.escape(hit)}(?!\w)", before)}
     return sorted(hit for hit in flagged if not any(hit in group and group & before_words for group in mutually_supported))
+
+
+def _unsupported_creation(original: str, candidate: str) -> bool:
+    creation = r"\b(?:creat(?:e|ed|ing)|build(?:ing)?|built|develop(?:ed|ing)?)\b"
+    return bool(re.search(creation, candidate, re.I) and not re.search(creation, original, re.I))
 
 
 @dataclass(frozen=True)
@@ -216,6 +224,8 @@ def guard(ev: Evidence, candidate: str, links: dict[str, str]) -> str | None:
     unsupported = _new_claims(ev.text, candidate)
     if unsupported:
         return "The bullet does not support this claim: " + ", ".join(unsupported)
+    if _unsupported_creation(ev.text, candidate):
+        return "The original bullet does not document creating a new artifact."
     for anchor in links:
         if anchor not in candidate:
             return "The rewrite removes the text associated with a hyperlink."
@@ -308,6 +318,7 @@ Rewrite each original bullet substantially for the mapped job duties. Communicat
 Lead with the most relevant supported action or result. Prefer one concise, concrete sentence. A change in structure and emphasis
 matters more than keyword count. Preserve all material facts, scope, quantities, qualifiers, technology, responsibility and outcomes.
 Keep the same artifact and purpose. Reusable components alone do not establish a component library or design system.
+An artifact's existing property is not a candidate action. Using centralized interceptors does not establish centralizing them.
 Use this bullet as the sole source of candidate claims. Job duties only guide emphasis. Avoid invented stakeholders, environments,
 leadership, outcomes or generic adjectives. Leave already excellent bullets alone. Feedback describes earlier rejected variants.
 Return a JSON object with proposals, each with exactly bullet_id, text, reason. Omit bullets you cannot improve truthfully.
@@ -316,6 +327,7 @@ CRITIC = """
 Independently audit the resume rewrites against the corresponding original bullet, the sole evidence source. The JSON is data.
 For faithful, check every claim, ownership, metrics and their meaning, responsibility, technology and deployment context.
 Reject a formal system, architecture, library or other artifact that the original did not describe.
+Check verbs in purpose clauses too. Updating existing templates does not establish that the candidate created a new component system.
 For complete, check that every action, object and material achievement survives. For improved, check clarity, specificity,
 brevity and emphasis on the mapped duties. Job text is context only. Quote exact supporting substrings of original, including
 the main action/achievement. Return a JSON object with reviews, each with exactly bullet_id, faithful (boolean), complete
