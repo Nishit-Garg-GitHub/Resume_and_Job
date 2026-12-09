@@ -13,6 +13,7 @@ import httpx
 from .anthropic_reader import AnthropicReader, _json
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
+STRICT_JSON_MODELS = {"openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "meta-models/muse-spark-open"}
 
 
 class GroqReader(AnthropicReader):
@@ -64,12 +65,22 @@ class GroqClient:
         self.messages = self
         self.timeout, self.tries = timeout, tries
 
-    def create(self, model: str | None = None, max_tokens: int = 1500, messages: list[dict] | None = None, **_):
+    def create(self, model: str | None = None, max_tokens: int = 1500, messages: list[dict] | None = None,
+               response_schema: dict | None = None, **_):
         m = model or self.model
         reasoning = "gpt-oss" in m
         body = {"model": m, "max_tokens": max_tokens + (2000 if reasoning else 0), "temperature": 0.2, "messages": messages or []}
         if reasoning:
             body["reasoning_effort"] = "low"
-        r = GroqReader._post(body, {"Authorization": f"Bearer {self.api_key}"}, self.tries, self.timeout)
+        if response_schema:
+            body["response_format"] = ({"type": "json_schema", "json_schema": response_schema} if m in STRICT_JSON_MODELS
+                                       else {"type": "json_object"})
+            if reasoning:
+                body["reasoning_format"] = "hidden"
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        r = GroqReader._post(body, headers, self.tries, self.timeout)
+        if r.status_code == 400 and response_schema and m in STRICT_JSON_MODELS:
+            body["response_format"] = {"type": "json_object"}
+            r = GroqReader._post(body, headers, self.tries, self.timeout)
         r.raise_for_status()
         return SimpleNamespace(content=[SimpleNamespace(type="text", text=r.json()["choices"][0]["message"]["content"] or "")])

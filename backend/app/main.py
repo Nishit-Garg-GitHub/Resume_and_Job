@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 import hashlib
 import io
+import os
 import re
 import secrets
 from typing import Literal
@@ -121,7 +122,11 @@ class RunIn(BaseModel):
 # ------------------------------------------------------------------ routes
 @app.get("/api/v1/health")
 def health():
-    return {"ok": True, "reader": get_reader().name}
+    result = {"ok": True, "reader": get_reader().name, "tailoring_structured_output": True}
+    commit = os.getenv("RENDER_GIT_COMMIT", "")
+    if re.fullmatch(r"[0-9a-f]{40}", commit, re.I):
+        result["commit"] = commit
+    return result
 
 
 @app.get("/api/v1/me")

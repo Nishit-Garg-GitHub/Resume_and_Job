@@ -125,6 +125,9 @@ def test_provider_path_with_review_feedback_and_structured_json(monkeypatch, pro
     if provider == "groq":
         def post(url, *, json, headers, timeout):
             assert url.startswith("https://api.groq.com/") and timeout <= 16
+            schema = json["response_format"]
+            assert schema["type"] == "json_schema" and schema["json_schema"]["strict"]
+            assert schema["json_schema"]["schema"]["additionalProperties"] is False
             return httpx.Response(200, json={"choices": [{"message": {"content": as_json(json["messages"][0]["content"])}}]},
                                   request=httpx.Request("POST", url))
         monkeypatch.setattr(groq_reader.httpx, "post", post)
