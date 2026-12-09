@@ -1,0 +1,171 @@
+{
+ "source": "Indeed",
+ "fetched": "2026-12-06",
+ "jobs": [
+  {
+   "id": "JOBSEARCH_146",
+   "title": "Software Engineer Intern – Node.js",
+   "company": "TECELL",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-12-03",
+   "type": "Internship",
+   "url": "https://to.indeed.com/aavt6g6zphct",
+   "mode": "hybrid",
+   "desc": "Tecell is a startup integrating CPOs and eMSPs to promote and develop EV charging infrastructure in India, with the ambition to expand to global markets.\n\nThe internship\nAs a Software Engineer Intern you will work with our senior leaders on real assignments using the latest technology in the sustainability sector.\n\nDuration: minimum 3 months, extensible to full time\nLocation: remote or from our Bangalore office\nCompensation: ₹6,000 per month (first 3 months)\n\nResponsibilities\nDevelop applications (coding, programming)\nDebug and test code\nDocument and test new software\nResearch, investigate and fix a wide range of technical issues\nWork with senior leaders and approach problems with solutions\nProactively learn new technologies\n\nWhat you get\nHands-on experience in an IT role, shadowing and training with experienced professionals, networking events and company meetings, a flexible schedule for students, and the possibility to continue with Tecell after the internship based on performance.\n\nPlease mention your projects, internships or hackathons (with repository links) in your CV."
+  },
+  {
+   "id": "JOBSEARCH_147",
+   "title": "Software Engineer(Intern)- Backend",
+   "company": "Merkle Science",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-08-07",
+   "type": "Internship",
+   "url": "https://to.indeed.com/aa6hhydwwk4g",
+   "mode": "hybrid",
+   "desc": "Merkle Science provides blockchain transaction monitoring and intelligence solutions for web3 companies, digital asset service providers, financial institutions, law enforcement and government agencies.\n\nResponsibilities\nDesign, build, and maintain backend services and REST APIs using Python(Django/FastAPI)\nWrite efficient queries and manage data models in PostgreSQL\nWork with Redis for caching, queues, and improving service performance\nCollaborate with frontend and QA engineers to ship end-to-end features\n\nRequired Skills\nStrong fundamentals in Python and object-oriented programming\nUnderstanding of Django/FastAPI or any Python web framework\nWorking knowledge of relational databases (PostgreSQL preferred) — schema design, indexing, query optimization\nBasic understanding of caching concepts and tools like Redis\nUnderstanding of REST API design principles\nStrong problem-solving and DSA fundamentals (arrays, trees, graphs, hashing)\nFamiliarity with Git and collaborative version control workflows\n\nGood to Have\nExposure to Docker/containers\nFamiliarity with message queues (Celery, Kafka, RabbitMQ)\nPersonal projects, open-source contributions, or competitive programming profile\n\nEligibility\nFinal year (graduating 2027) B.Tech/B.E./Dual Degree students\nFrom IIT / NIT / IIIT only\nCSE, IT, or closely related computer science branches only\nStrong academic record and demonstrated coding ability (via projects, competitive programming, or coursework)\n\nDuration: 1 year\nWork Mode: Hybrid (3 days/week in office, 2 days work-from-home)\nStipend: [As per company policy]\nPost-internship: High performers may be offered a full-time role, subject to a 2-year service lock-in period"
+  },
+  {
+   "id": "JOBSEARCH_148",
+   "title": "Software Engineer (UI) - Winter Intern",
+   "company": "Rubrik",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-11-26",
+   "type": "Internship",
+   "url": "https://to.indeed.com/aah9pvjp6lsv",
+   "mode": "onsite",
+   "desc": "Role: Software Engineer Intern - Core UI\n\nJoin our dynamic Core UI Engineering team to solve immense technical challenges and build award winning UI. Members of this team work on multiple product lines, build state of the art UI Infrastructure, focus on peak performance & AI-driven automation, and enhance our visualization portfolio & design library using TypeScript, React and GraphQL.\n\nRequirements:\nCurrently pursuing a Bachelor’s or Master’s degree in Computer Science or a related field\nStrong foundation in Computer Science fundamentals, including data structures, algorithms, and software design principles\nPassionate about learning new technologies and tools, with a keen interest in front-end development and leveraging AI-assisted development workflows to ship high-quality code faster.\n\nGood to have:\nProficiency in developing and debugging in front-end technologies such as JavaScript, TypeScript, React, and GraphQL.\nFluency in HTML, CSS, and related web technologies.\nBasic fluency in modern AI developer tools and prompt engineering, with an enthusiasm for integrating AI into day-to-day UI development.\n\nMinimum eligibility criteria\nCGPA 8 and above\n2027 graduates of Circuital branches only\nAvailable from January 2027 to May 2027 in Bangalore for the onsite internship (No remote options)"
+  },
+  {
+   "id": "JOBSEARCH_150",
+   "title": "Full Stack Development Intern",
+   "company": "Infilect",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-09-24",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aac7pbdfmmtf",
+   "mode": "onsite",
+   "desc": "We are looking for a Full Stack Developer Intern who is interested in building and working on real-world web applications. You will work closely with our engineering team on backend APIs, frontend features, integrations, and AI/GenAI-related projects.\n\nKey Responsibilities\n● Develop and maintain backend APIs using Python, Django/DRF, and PostgreSQL.\n● Build and enhance frontend features using React.js, JavaScript/TypeScript.\n● Assist with Celery and Redis-based workflows and background processing.\n● Write basic unit and integration tests for the features developed.\n\nRequired Skills\n● Good understanding of Python.\n● Basic hands-on experience with Django/Django REST Framework (DRF).\n● Familiarity with React.js and JavaScript/TypeScript.\n● Understanding of PostgreSQL and relational databases.\n● Understanding of REST APIs and API integrations.\n● Familiarity with Git and Git-based development practices.\n● Good problem-solving and debugging skills.\nGen AI Tools usage and Viibe coding is a must\n\nGood to Have\n● Basic understanding of GenAI/LLM concepts and APIs.\n● Exposure to Celery and Redis.\n● Experience working on personal, academic, or open-source projects.\n\nEligibility\n● Students or recent graduates pursuing/completing a degree in Computer Science, Information Technology, Software Engineering, or a related field.\n● Candidates with strong project experience and relevant technical skills are encouraged to apply.\n\nLocation\nBangalore, India\nInternship Type\nFull-time Internship"
+  },
+  {
+   "id": "JOBSEARCH_167",
+   "title": "Full Stack Development Intern",
+   "company": "Infilect",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-09-24",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aa69zwfrrw96",
+   "mode": "onsite",
+   "desc": "We are looking for a Full Stack Developer Intern who is interested in building and working on real-world web applications. You will work closely with our engineering team on backend APIs, frontend features, integrations, and AI/GenAI-related projects.\n\nKey Responsibilities\n● Develop and maintain backend APIs using Python, Django/DRF, and PostgreSQL.\n● Build and enhance frontend features using React.js, JavaScript/TypeScript.\n● Assist with Celery and Redis-based workflows and background processing.\n● Write basic unit and integration tests for the features developed.\n\nRequired Skills\n● Good understanding of Python.\n● Basic hands-on experience with Django/Django REST Framework (DRF).\n● Familiarity with React.js and JavaScript/TypeScript.\n● Understanding of PostgreSQL and relational databases.\n● Understanding of REST APIs and API integrations.\n● Familiarity with Git and Git-based development practices.\n● Good problem-solving and debugging skills.\nGen AI Tools usage and Viibe coding is a must\n\nGood to Have\n● Basic understanding of GenAI/LLM concepts and APIs.\n● Exposure to Celery and Redis.\n● Experience working on personal, academic, or open-source projects.\n\nEligibility\n● Students or recent graduates pursuing/completing a degree in Computer Science, Information Technology, Software Engineering, or a related field.\n● Candidates with strong project experience and relevant technical skills are encouraged to apply.\n\nLocation\nBangalore, India\nInternship Type\nFull-time Internship"
+  },
+  {
+   "id": "JOBSEARCH_151",
+   "title": "[Backend, Onsite] Software Engineering Intern",
+   "company": "Enterpret",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-08-10",
+   "type": "Internship",
+   "url": "https://to.indeed.com/aakwh9dll8dd",
+   "mode": "onsite",
+   "desc": "At Enterpret, we are building the customer intelligence platform that turns millions of raw, messy pieces of customer feedback into a structured, queryable source of truth.\n\nWhat You'll Do\nJoin our system design discussions: sit in on internal design and implementation conversations and contribute your ideas.\nDevelop on serverless architectures using AWS, building scalable backend components that stand up to real-world use.\nHelp build proof-of-concepts for new backend + AI feature integrations, from model output to real-time inference.\n\nWhat It Takes\nOnsite in Bangalore is a must-have: you're able and willing to work from our Bangalore office in person.\nPursuing a degree in Computer Science or Engineering from a Tier 1 college.\nStrong programming fundamentals in any modern language.\nAt least one prior internship in a relevant engineering or backend/AI role.\nGenuine interest in distributed systems, serverless computing, and AI-powered product features.\nBonus: open-source contributions or backend/AI project experience.\n\nRewards: Competitive internship stipend, and a potential Pre-Placement Offer (PPO) based on your performance."
+  },
+  {
+   "id": "JOBSEARCH_155",
+   "title": "Software Engineering PhD Intern, Summer 2027",
+   "company": "Google",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-09-07",
+   "type": "Internship",
+   "url": "https://to.indeed.com/aa2nftd64vcw",
+   "mode": "unknown",
+   "desc": "Note: By applying to this position you will have an opportunity to share your preferred working location from the following: Bengaluru, Karnataka, India; Hyderabad, Telangana, India; Pune, Maharashtra, India.\nMinimum qualifications:\nPursuing a PhD program with a focus in software development or other technical related field.\nExperience with one or more general purpose programming languages (e.g., Java, C/C++, Python, JavaScript, Go, etc.).\nExperience working in Unix/Linux environments.\nExperience with data structures, algorithms, and software design.\n\nPreferred qualifications:\nResearch experience in algorithms, architecture, artificial intelligence, compilers, database, data mining, distributed systems, machine learning, networking, or systems.\n\nAbout the job\nJoin us for a 12+ week paid internship that offers personal and professional development, an executive speaker series, and community-building."
+  },
+  {
+   "id": "JOBSEARCH_156",
+   "title": "SOFTWARE DEVELOPER- Fresher",
+   "company": "Soranova Technologies Private Limited",
+   "location": "Remote",
+   "posted": "2026-02-28",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aa6p2rsd8xzr",
+   "mode": "remote",
+   "desc": "Submit your application here : https://forms.gle/5HgGHZPfXL7Z2K4x6\n\nSoranova Technologies Private Limited is excited to welcome a talented and motivated Software Developer - Fresher to our innovative team. This full-time remote position offers an excellent opportunity for recent graduates and entry-level professionals to kick-start their careers.\n\nWe offer a competitive salary range of ₹300,000 - ₹450,000 annually, along with a range of benefits and opportunities for skill development.\n\nRequirements\nBachelor's degree in Computer Science, Information Technology, or a related field\nBasic understanding of programming languages such as Java, C++, or Python\nFamiliarity with software development methodologies\nStrong analytical and problem-solving skills\nPrior internship or project experience in software development is a plus (nice-to-have)"
+  },
+  {
+   "id": "JOBSEARCH_157",
+   "title": "Software Developer- Fresher",
+   "company": "Soranova Technologies Private Limited",
+   "location": "Remote",
+   "posted": "2026-02-28",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aan8j2tznwc9",
+   "mode": "remote",
+   "desc": "Submit your application here : https://forms.gle/5HgGHZPfXL7Z2K4x6\n\nSoranova Technologies Private Limited is excited to announce an opening for a Software Developer to join our innovative Engineering team. This full-time, remote position offers a fantastic opportunity for entry-level candidates looking to kickstart their careers in the dynamic field of computer software and engineering from the comfort of their homes in India.\n\nWe offer a competitive salary range of ₹400,000 - ₹700,000 annually, along with a range of benefits aimed at fostering your professional development and well-being.\n\nRequirements\nBachelor's degree in Computer Science or a related field\nBasic knowledge of programming languages (such as Java, Python, or JavaScript)\nFamiliarity with version control systems (e.g., Git)\nPrevious internship or project experience is a plus but not required\nExperience 0-1 yrs"
+  },
+  {
+   "id": "JOBSEARCH_158",
+   "title": "Backend Developer",
+   "company": "Idea Elan",
+   "location": "Remote",
+   "posted": "2026-10-21",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aabklkbvrrsy",
+   "mode": "remote",
+   "desc": "Backend Developer (Freshers)\n\nIdea Elan LLC is a product based company that provides comprehensive software solutions for research facilities in Universities and Institutions worldwide.\n\nKey Responsibilities:\n* Assist in designing, developing, and maintaining backend APIs and services using .NET Core.\n* Work with relational databases such as MS-SQL and gain exposure to NoSQL databases like Cosmos DB and MongoDB.\n* Support the development of RESTful APIs and understand how backend services interact with frontend applications.\n* Use Git for version control and learn the basics of software development workflows.\n\nRequired Experience:\n* Bachelor's degree in Computer Science, Information Technology, or a related field. Recent graduates are encouraged to apply.\n* Basic knowledge of C# and .NET Core, preferably through academic projects, internships, or self-learning.\n* Understanding of programming fundamentals, object-oriented programming (OOP), and basic data structures.\n* Basic knowledge of SQL and relational database concepts.\n* Understanding of REST APIs and HTTP methods is an advantage.\n* Familiarity with Git and version control concepts is a plus.\n\nPay: ₹300,000.00 - ₹500,000.00 per year\n\nBenefits:\n* Provident Fund\n\nWork Location: Remote"
+  },
+  {
+   "id": "JOBSEARCH_161",
+   "title": "Software Developer Intern",
+   "company": "Contents Shark",
+   "location": "Remote",
+   "posted": "2026-12-03",
+   "type": "Part-time",
+   "url": "https://to.indeed.com/aamdyfbptd76",
+   "mode": "remote",
+   "desc": "We are looking for a motivated and technically skilled Software Developer Intern who has knowledge of both Android Application Development and Website Development.\n\nRequired Skills\n* Basic to intermediate knowledge of Android development.\n* Knowledge of website development (frontend and backend).\n* Familiarity with Android Studio, Kotlin/Java, or Flutter.\n* Knowledge of HTML, CSS, JavaScript, and PHP.\n* Understanding of APIs, databases, and application deployment.\n\nNote: Freshers with good practical knowledge and project experience are welcome to apply. We value actual development skills and problem-solving ability more than academic qualifications.\n\nPay: ₹2,000.00 per month\n\nWork Location: Remote"
+  },
+  {
+   "id": "JOBSEARCH_162",
+   "title": "Full Stack Developer (Project-based training program)",
+   "company": "NGFO Technologies",
+   "location": "Remote",
+   "posted": "2026-11-18",
+   "type": "Contractual / Temporary",
+   "url": "https://to.indeed.com/aahpmwdqjkcc",
+   "mode": "remote",
+   "desc": "Position: Full Stack Developer Training\nTechnology: Node.js / Express.js / MongoDB / React.js\nInternship Duration: 3 Months\nWork Mode: Remote / Work From Home\nEmployment Type: Internship to be paid to the company\nExperience: Freshers / Students Can Apply\n\nRequired Technical Skills\n* Basic knowledge of JavaScript.\n* Understanding of Node.js fundamentals.\n* Basic knowledge of Express.js.\n* Familiarity with MongoDB.\n* Understanding of HTML, CSS and React.js.\n\nEligibility\n* B.E / B.Tech / BCA / MCA / B.Sc Computer Science or equivalent.\n* Final-year students and recent graduates.\n* A laptop and reliable internet connection are required.\n\nInternship Benefits\n* Internship completion certificate.\n* Opportunity for full-time employment based on performance.\n\nPay: From ₹15,000.00 per month\n\nWork Location: Remote"
+  },
+  {
+   "id": "JOBSEARCH_165",
+   "title": "Forward Deployed Engineer Intern",
+   "company": "mhtechin",
+   "location": "Remote",
+   "posted": "2026-10-31",
+   "type": "Fresher",
+   "url": "https://to.indeed.com/aakl7gs8m7tb",
+   "mode": "remote",
+   "desc": "Forward Deployed Engineer Intern\nOff-Campus Internship Drive | Batch 2026 & 2027\nWork Mode: 100% Remote / Work From Home\n\nEligibility Criteria\nStudents graduating in 2026 or 2027.\nBackground in Computer Science, IT, Electronics or related technical disciplines preferred.\nBasic understanding of programming concepts.\nFamiliarity with Python, JavaScript, APIs, SQL or Git is an advantage.\n\nInternship Compensation – Important\nFixed Monthly Stipend: ₹1,000 only.\nNo higher stipend or salary should be assumed or expected during the internship.\n\nApply Here: https://www.mhtechin.com/aws/"
+  },
+  {
+   "id": "JOBSEARCH_166",
+   "title": "Full Stack Developer Intern",
+   "company": "Richpanel",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-12-01",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aagsqrxksnvg",
+   "mode": "onsite",
+   "desc": "Quick Highlights\n• Role: Build and ship real product features alongside Richpanel’s engineering team.\n• Duration: 3-month internship, with an opportunity to convert to a full-time role based on performance.\n• Joining: Immediate joiners only.\n• Location: In-office, Bengaluru.\n• Tech: JavaScript/TypeScript, Vue.js or React, Node.js, MongoDB/SQL, Git, and AI-assisted development tools.\n\nRichpanel builds AI-powered customer support software for ecommerce brands.\n\nYou’re a Great Fit If You…\n• Have strong fundamentals in programming, data structures, algorithms, and web development.\n• Are comfortable with JavaScript or TypeScript, Node.js, and a modern frontend framework such as Vue.js or React.\n• Have built projects you can explain and demonstrate—coursework, personal projects, open-source contributions, or previous internships.\n• Understand the basics of APIs, databases, Git, debugging, and testing.\n• Can join immediately and commit to the full 3-month internship in Bengaluru.\n\nStudents and recent graduates with relevant hands-on skills are welcome. Prior full-time work experience is not required."
+  },
+  {
+   "id": "JOBSEARCH_173",
+   "title": "Senior Software Engineer",
+   "company": "MillerKnoll",
+   "location": "Bengaluru, Karnataka",
+   "posted": "2026-05-19",
+   "type": "Full-time",
+   "url": "https://to.indeed.com/aawxk2mhvsjt",
+   "mode": "onsite",
+   "desc": "Role: Senior Full Stack Developer - Node.js, TypeScript, Java & React\nLocation: Bangalore\n\nThe role focuses on building and maintaining serverless microservices, event-driven architectures, and modern React applications that handle complex product configuration, pricing, and catalog generation workflows.\n\nIdeal Candidate\n• A graduate/post-graduate in computer science/technology or equivalent with relevant technical skills.\n• 7-9 years of work experience in full stack development with Node.js/TypeScript, and Java Spring Boot.\n• 3+ years of experience with React and modern frontend development (TypeScript, Material-UI, React Router, state management).\n• Strong experience in developing serverless applications in AWS using Lambda, API Gateway, DynamoDB, and related services.\n\nLocation of work is Bangalore, India. Initial 6 months, until successful completion of probation period, employees will work from office and then transition to hybrid working model."
+  }
+ ]
+}

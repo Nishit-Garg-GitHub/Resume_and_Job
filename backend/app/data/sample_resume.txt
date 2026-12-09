@@ -1,0 +1,24 @@
+Aarav Mehta
+Bengaluru, Karnataka · aarav.mehta@example.com · github.com/aarav-sample
+
+EDUCATION
+Deccan Institute of Technology, Pune
+B.E. Computer Science, Aug 2023 – May 2027 (expected) · CGPA 8.4/10
+
+EXPERIENCE
+Backend Engineering Intern, Kirana Ledger, Pune · May 2025 – Jul 2025
+- Built REST APIs in FastAPI and PostgreSQL for invoice reconciliation, serving 40k requests a day
+- Added Redis caching that cut p95 latency from 420 ms to 130 ms
+Full Stack Intern, CampusLoop, Remote · Jan 2026 – Mar 2026
+- Shipped React and TypeScript dashboard features backed by Node.js endpoints
+- Wrote Jest and Pytest tests; set up Docker-based CI on GitHub Actions
+
+PROJECTS
+Queue-Lite: a Redis-backed job queue in Python with retries and a Django admin UI
+Shelfie: a React Native app for tracking library books, 1.2k downloads
+
+SKILLS
+Languages: Python, TypeScript, JavaScript, Java, SQL
+Frameworks: FastAPI, Django, React, Node.js, Express
+Tools: PostgreSQL, Redis, Docker, Git, GitHub Actions, Linux
+Coursework: Data Structures and Algorithms, Operating Systems, DBMS, Computer Networks

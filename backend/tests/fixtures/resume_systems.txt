@@ -1,0 +1,18 @@
+Riya Sen
+Pilani, India | riya.sen@example.com | linkedin.com/in/riya-sen-sample | github.com/riya-sample
+EDUCATION
+BITS Pilani — B.E. Computer Science | 4th Year Aug 2023 – May 2027
+Courses: ML · Deep Learning · Computer Vision · Compilers · OS · Probability & Stats
+TECHNICAL SKILLS
+Languages: Python, Rust, C++, TypeScript, SQL, Bash
+ML / AI: PyTorch, LightGBM, Prophet, YOLOv8, OpenCV, ONNX/TensorRT
+Systems: Tokio async Rust, eBPF/Aya, Redis, Kafka, Prometheus/Grafana
+Web/Cloud: React, Next.js, FastAPI, PostgreSQL, Docker, Kubernetes, AWS (SageMaker · EC2 · S3), GitHub Actions, CI/CD
+EXPERIENCE
+Machine Learning Intern — Northwind Labs Aug 2025 – May 2026
+• Built ML models with PyTorch and Scikit-learn; cut inference latency 30%.
+AI & Full-Stack Engineer Intern — Fabrikam Systems (US-Based) Remote / USA | May 2025 – Jul 2025
+• Fine-tuned an open-source LLM via LoRA/QLoFA and shipped a React/FastAPI app.
+PROJECTS
+Anomaly Platform | Python · Prophet · Isolation Forest · FastAPI · Kafka · Grafana
+• Multi-model anomaly engine on live Prometheus streams.
