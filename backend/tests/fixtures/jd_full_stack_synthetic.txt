@@ -1,0 +1,19 @@
+Full Stack Developer at Example Digital Centre
+Location: Pune, hybrid
+Responsibilities
+- Translate UI/UX mockups into reusable frontend components using React.js.
+- Develop application interfaces and integrate RESTful APIs with Node.js.
+- Use Git for version control and contribute to CI/CD checks.
+- Improve application performance, including frontend caching and efficient data fetching.
+- Write automated tests and debug frontend and backend issues across the stack.
+- Collaborate with engineering and product partners.
+Required Skills
+- At least 2 years of production experience with React.js and Node.js.
+- Demonstrated experience building RESTful APIs and reusable React components.
+- Bachelor's degree in Computer Science or a related field.
+Preferred Qualifications
+- SQL database optimization and automated testing using Jest.
+- Experience with NoSQL and modern CI/CD pipelines.
+About Us
+Our inclusive culture brings diverse leadership and communication styles together.
+We are an equal opportunity employer that celebrates inclusion and innovation.

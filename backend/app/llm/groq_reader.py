@@ -38,10 +38,10 @@ class GroqReader(AnthropicReader):
         return _json(r.json()["choices"][0]["message"]["content"] or "")
 
     @staticmethod
-    def _post(body: dict, headers: dict, tries: int = 4) -> httpx.Response:
+    def _post(body: dict, headers: dict, tries: int = 4, timeout: float = 60) -> httpx.Response:
         """POST, waiting out Groq's per-minute rate limit (429) using its Retry-After header."""
         for i in range(tries):
-            r = httpx.post(URL, json=body, headers=headers, timeout=60)
+            r = httpx.post(URL, json=body, headers=headers, timeout=timeout)
             if r.status_code != 429 or i == tries - 1:
                 return r
             try:
@@ -58,10 +58,11 @@ class GroqClient:
     The tailor validates every rewrite itself (same numbers, no new skills, only the role's own skills), so the model
     is only a proposer here, exactly as with Claude."""
 
-    def __init__(self, model: str, api_key: str):
+    def __init__(self, model: str, api_key: str, timeout: float = 60, tries: int = 4):
         self.model, self.api_key = model, api_key
         self.label = f"groq:{model}"
         self.messages = self
+        self.timeout, self.tries = timeout, tries
 
     def create(self, model: str | None = None, max_tokens: int = 1500, messages: list[dict] | None = None, **_):
         m = model or self.model
@@ -69,6 +70,6 @@ class GroqClient:
         body = {"model": m, "max_tokens": max_tokens + (2000 if reasoning else 0), "temperature": 0.2, "messages": messages or []}
         if reasoning:
             body["reasoning_effort"] = "low"
-        r = GroqReader._post(body, {"Authorization": f"Bearer {self.api_key}"})
+        r = GroqReader._post(body, {"Authorization": f"Bearer {self.api_key}"}, self.tries, self.timeout)
         r.raise_for_status()
         return SimpleNamespace(content=[SimpleNamespace(type="text", text=r.json()["choices"][0]["message"]["content"] or "")])

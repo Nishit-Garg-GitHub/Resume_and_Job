@@ -1,0 +1,32 @@
+Casey Example
+Software Developer
+Pune, India | casey@example.com | +91 90000 12345
+SUMMARY
+1.5 years of production software development experience. Seeking software engineering, AI/ML or internship roles.
+EXPERIENCE
+Software Developer | Example Studio | Jul 2024 - Dec 2025
+- Converted Figma designs into reusable Next.js components; moved form handling to React Hook Form for scalable multi-form pages.
+- Reduced API calls by about 20% using React Query caching and centralized Axios interceptors.
+- Using React and reusable layouts, delivered 15+ websites for small businesses.
+- Built a 150+ page ERP application using React, Node.js and MongoDB.
+- Using Git and pull requests, integrated REST APIs across 2+ projects.
+- Integrated login flows using Node.js and REST APIs.
+- Using JavaScript browser tools, fixed rendering issues in responsive interfaces.
+- Updated reusable page templates using React and CSS.
+- Using GitHub Actions, automated checks on pull requests.
+PROJECTS
+Inventory Board | React, Node.js | Jun 2024
+- Built inventory dashboards using React and REST APIs.
+Field Notes | Next.js | Feb 2024
+- Using Next.js and reusable components, created mobile forms for field notes.
+Community Archive | Python | Oct 2023
+- Used Python to catalogue local history notes.
+EDUCATION
+Example University | Aug 2022 - Expected May 2026
+B.Tech Computer Science, pursuing
+TECHNICAL SKILLS
+Frameworks: React, React.js, Next.js, React Hook Form, Node.js
+Databases: MongoDB, PostgreSQL
+CERTIFICATIONS
+Frontend Engineering | Certificate
+API Design | Certificate

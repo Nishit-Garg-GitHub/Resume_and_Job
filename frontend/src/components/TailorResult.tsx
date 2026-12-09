@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import type { TailorOut } from "../api";
+import { useEffect, useId, useMemo, useState } from "react";
+import { api, type BulletDecision, type TailorOut } from "../api";
 
 function pdfUrl(b64: string) {
   const bin = atob(b64);
@@ -102,55 +102,150 @@ function Changes({ out }: { out: TailorOut }) {
   );
 }
 
-/** The tailoring result as a chat card: scores, the resume itself, downloads, and (optionally) a picks button. */
-export function TailoredCard({ out, onPicks, onTarget, busy }: { out: TailorOut; onPicks?: () => void; onTarget?: (target: TailorOut["targets"][number]) => void; busy?: boolean }) {
-  const [full, setFull] = useState(false);
-  const urls = useMemo(() => ({ resume: pdfUrl(out.files.resume.pdf_base64), report: pdfUrl(out.files.report.pdf_base64) }), [out]);
-  useEffect(() => () => { URL.revokeObjectURL(urls.resume); URL.revokeObjectURL(urls.report); }, [urls]);
-  const fails = out.ats_check.filter((c) => !c.ok);
-  const kept = out.ats_check.filter((c) => c.ok && /links from your PDF|dates kept|^\d+ page/.test(c.text)).map((c) => c.text.replace(/ \(target \d+\)/, ""));
-  const general = out.mode === "general";
-  const diagnostic = out.diagnostics;
-  const alternatives = out.targets.filter((target) => target.id !== out.job?.id);
-  return (
-    <div className="tcard">
-      <div>
-        <b>{out.candidate}: {out.job ? <>tailored for {out.job.title}{out.job.company ? ` at ${out.job.company}` : ""}</> : "general resume optimization"}</b>
-        {out.job?.url && <p className="small muted">From <a href={out.job.url} target="_blank" rel="noopener noreferrer">the posting</a>{out.job.location ? ` · ${out.job.location}` : ""} · read via {out.job.source}</p>}
-        <p className="small muted">
-          {!general && <>Job keywords in exact wording {out.scores.before_exact.toFixed(0)}% → {out.scores.after_exact.toFixed(0)}% · </>}
-          ATS read-back <b className={fails.length ? "bad" : "ok"}>{fails.length ? `${fails.length} to fix` : "passed"}</b>
-          {kept.length > 0 && <> · {kept.join(" · ")}</>}
+const TABS = ["Overview", "Experience Changes", "Project Changes", "Skills and Requirements", "Resume Preview", "Match Report"] as const;
+type Tab = typeof TABS[number];
 
-        </p>
-        {fails.length > 0 && <ul className="ats-fails small bad">{fails.map((c) => <li key={c.text}>{c.text}</li>)}</ul>}
-        {general && <p className="small muted">General ATS formatting and readability review. Choose a job or add its description for a job-specific match report.</p>}
-        {diagnostic && <details className="small">
-          <summary>{diagnostic.suitable ? `${diagnostic.suitable} suitable jobs of ${diagnostic.checked} checked` : `No suitable job found across ${diagnostic.checked} listings`}</summary>
-          <ul>
-            <li>{diagnostic.unavailable} closed, stale or unverified</li>
-            <li>{diagnostic.missing_description} without a readable employer description</li>
-            <li>{diagnostic.eligibility_conflicts} with eligibility, safety or preference conflicts</li>
-            <li>{diagnostic.eligibility_unconfirmed} with requirements still to confirm</li>
-            <li>{diagnostic.insufficient_overlap} with insufficient resume overlap</li>
-          </ul>
-        </details>}
-        {alternatives.length > 0 && onTarget && (
-          <ul className="small targets">
-            {alternatives.map((target) => <li key={target.id}><button type="button" className="btn" disabled={busy} onClick={() => onTarget(target)}>
-              Tailor for {target.title} at {target.company}
-            </button></li>)}
-          </ul>
-        )}
-      </div>
-      {!general && <Changes out={out} />}
-      <div className={`tprev${full ? " full" : ""}`}><Preview text={out.tailored_text} /></div>
-      <div className="inline">
-        <a className="btn pri" href={urls.resume} download={out.files.resume.name}>Download PDF</a>
-        <a className="btn" href={urls.report} download={out.files.report.name}>Match report</a>
-        <button type="button" className="btn" onClick={() => setFull(!full)}>{full ? "Show less" : "Show full resume"}</button>
-        {onPicks && <button type="button" className="btn" disabled={busy} onClick={onPicks}>Show my picks</button>}
-      </div>
+function Difference({ original, changed }: { original: string; changed: string }) {
+  const a = original.split(/(\s+)/), b = changed.split(/(\s+)/);
+  let start = 0, tail = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  while (tail < Math.min(a.length, b.length) - start && a[a.length - tail - 1] === b[b.length - tail - 1]) tail++;
+  return <>{b.slice(0, start).join("")}<mark>{b.slice(start, b.length - tail).join("")}</mark>{b.slice(b.length - tail).join("")}</>;
+}
+
+export function TailoredCard({ out, onPicks, onTarget, onReviewed, busy }: {
+  out: TailorOut; onPicks?: () => void; onTarget?: (target: TailorOut["targets"][number]) => void; onReviewed?: (out: TailorOut) => void; busy?: boolean;
+}) {
+  const [tab, setTab] = useState<Tab>("Overview");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState("");
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const id = useId();
+  const urls = useMemo(() => ({ resume: pdfUrl(out.files.resume.pdf_base64), report: pdfUrl(out.files.report.pdf_base64) }), [out.files]);
+  useEffect(() => () => { URL.revokeObjectURL(urls.resume); URL.revokeObjectURL(urls.report); }, [urls]);
+
+  const decisions = out.decisions;
+  const general = out.mode === "general";
+  const alternatives = out.targets.filter((target) => target.id !== out.job?.id);
+  const requirements = new Map(out.requirements.map((req) => [req.id, req]));
+  const mandatory = out.requirements.filter((req) => req.priority === "mandatory");
+  const preferred = out.requirements.filter((req) => req.priority === "preferred");
+  const met = (req: typeof mandatory[number]) => req.status === "met" || req.status === "demonstrated";
+  const passed = mandatory.filter(met).length;
+  const summaries = (section: "experience" | "projects") => {
+    const items = decisions.filter((d) => d.section === section);
+    return items.filter((d) => d.change_type === "substantive_rewrite").length + " of " + items.length + " substantively rewritten";
+  };
+
+  async function review(row: BulletDecision, action: "accept" | "restore" | "edit" | "regenerate") {
+    if (!out.draft || !onReviewed || reviewing) return;
+    setReviewError(null); setReviewing(true);
+    try {
+      onReviewed(await api.reviewTailor(out.draft, row.bullet_id, action, action === "edit" ? draftText : ""));
+      setEditing(null);
+    } catch (reason) { setReviewError((reason as Error).message); }
+    finally { setReviewing(false); }
+  }
+
+  async function downloadOriginal() {
+    setReviewError(null);
+    try {
+      const url = URL.createObjectURL(await api.originalResume());
+      const link = document.createElement("a");
+      link.href = url; link.download = out.source.name; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) { setReviewError((reason as Error).message); }
+  }
+
+  function renderDecisions(section: "experience" | "projects") {
+    const rows = decisions.filter((row) => row.section === section);
+    return rows.length ? rows.map((row) => <article className="tailoring-bullet" key={row.bullet_id}>
+      <header><b>{row.entry || row.section}</b><span className="chip">{row.change_type.replaceAll("_", " ")}</span></header>
+      <dl>
+        <dt>Original evidence</dt><dd>{row.original_text}</dd>
+        {row.change_type !== "retained" && <><dt>Revised bullet</dt><dd><Difference original={row.original_text} changed={row.rewritten_text} /></dd></>}
+        <dt>Reason</dt><dd>{row.change_reason}</dd>
+        <dt>Validation</dt><dd>{row.validation_status.replaceAll("_", " ")} · {row.processing_mode}</dd>
+        {row.rejected_rewrite && <><dt>Rejected proposal</dt><dd>{row.rejected_rewrite}</dd></>}
+        {row.matched_requirement_ids.length > 0 && <><dt>Mapped responsibilities and qualifications</dt><dd><ul>{row.matched_requirement_ids.map((req) => <li key={req}>{requirements.get(req)?.evidence}</li>)}</ul></dd></>}
+      </dl>
+      {out.draft && onReviewed && <div className="inline">
+        {row.change_type !== "retained" && <>
+          <button type="button" className="btn" disabled={reviewing || busy} onClick={() => void review(row, "accept")}>Accept</button>
+          <button type="button" className="btn" disabled={reviewing || busy} onClick={() => void review(row, "restore")}>Reject and restore original</button>
+        </>}
+        <button type="button" className="btn" disabled={reviewing || busy} onClick={() => { setEditing(row.bullet_id); setDraftText(row.rewritten_text); setReviewError(null); }}>Edit bullet</button>
+        {!general && <button type="button" className="btn" disabled={reviewing || busy} onClick={() => void review(row, "regenerate")}>Regenerate</button>}
+      </div>}
+      {editing === row.bullet_id && <label className="tailoring-label">Revised bullet
+        <textarea rows={3} maxLength={1500} value={draftText} onChange={(event) => setDraftText(event.target.value)} />
+        <span className="inline"><button type="button" className="btn pri" disabled={reviewing || !draftText.trim()} onClick={() => void review(row, "edit")}>Validate and apply</button>
+          <button type="button" className="btn" disabled={reviewing} onClick={() => setEditing(null)}>Cancel edit</button></span>
+      </label>}
+    </article>) : <p className="muted">No {section} bullets were found in this resume.</p>;
+  }
+
+  function requirementList(label: string, items: TailorOut["requirements"]) {
+    return items.length ? <details open={label === "Mandatory qualifications"}><summary><b>{label}</b> · {items.length}</summary>
+      <ul className="tailoring-requirements">{items.map((req) => <li key={req.id}><span className="chip">{req.status.replaceAll("_", " ")}</span>
+        <b>{req.evidence}</b>{req.reason && <p className="small muted">{req.reason}</p>}</li>)}</ul>
+    </details> : null;
+  }
+
+  return <div className="tcard">
+    <div>
+      <b>{out.candidate} · {out.job ? out.job.title + (out.job.company ? " at " + out.job.company : "") : "General resume optimization"}</b>
+      {out.job?.url && <p className="small muted">Source <a href={out.job.url} target="_blank" rel="noopener noreferrer">employer posting</a> · {out.job.source}</p>}
+      {out.listing_warning && <p className="small bad">Listing set aside in recommendations. {out.listing_warning}</p>}
+      <p className="small muted">{out.source.name} · {out.pages} PDF page{out.pages === 1 ? "" : "s"} · {general ? "General optimization" : "Job-specific tailoring"}</p>
     </div>
-  );
+    <div className="tailoring-tabs" role="tablist" aria-label="Optimization report">{TABS.map((name, i) =>
+      <button key={name} role="tab" id={id + "-tab-" + i} aria-selected={tab === name} aria-controls={id + "-panel"} type="button" onClick={() => setTab(name)}>{name}</button>)}</div>
+    <section id={id + "-panel"} role="tabpanel" aria-labelledby={id + "-tab-" + TABS.indexOf(tab)} className="tailoring-panel">
+      {tab === "Overview" && <>
+        {out.headline && <p><b>{out.headline}</b></p>}
+        {out.summary && <p>{out.summary}</p>}
+        <dl className="tailoring-metrics">
+          <dt>Original resume version</dt><dd>{out.resume_version}</dd>
+          <dt>Experience</dt><dd>{summaries("experience")}</dd>
+          <dt>Projects</dt><dd>{summaries("projects")}</dd>
+          <dt>Retained originals</dt><dd>{decisions.filter((row) => row.change_type === "retained").length}</dd>
+          <dt>Writing provider</dt><dd>{out.execution.provider_used === "offline" ? "Offline evidence-based editing" : out.execution.provider_used + " · " + out.execution.model}</dd>
+          {!general && <><dt>Mandatory qualifications evidenced</dt><dd>{passed} of {mandatory.length}</dd>
+            <dt>Exact keyword coverage</dt><dd>{out.scores.before_exact.toFixed(0)}% → {out.scores.after_exact.toFixed(0)}%</dd></>}
+        </dl>
+        {out.execution.fallback_reason && <p className="small muted">{out.execution.fallback_reason}. {out.execution.provider_used === "offline" && "No AI rewrite was accepted. You can retry generation."}</p>}
+        {out.diagnostics && <details><summary>{out.diagnostics.suitable} suitable roles out of {out.diagnostics.checked} checked</summary>
+          <p className="small">{out.diagnostics.unavailable} unavailable · {out.diagnostics.missing_description} missing descriptions · {out.diagnostics.eligibility_conflicts} conflicts · {out.diagnostics.eligibility_unconfirmed} unconfirmed qualifications · {out.diagnostics.insufficient_overlap} low overlap</p>
+        </details>}
+        {alternatives.length > 0 && onTarget && <ul className="targets">{alternatives.map((target) => <li key={target.id}>
+          <button type="button" className="btn" disabled={busy} onClick={() => onTarget(target)}>Tailor for {target.title} at {target.company}</button>
+        </li>)}</ul>}
+      </>}
+      {tab === "Experience Changes" && renderDecisions("experience")}
+      {tab === "Project Changes" && renderDecisions("projects")}
+      {tab === "Skills and Requirements" && (general ? <p>Choose a target job to evaluate its requirements and keyword coverage.</p> : <>
+        {requirementList("Mandatory qualifications", mandatory)}
+        {requirementList("Preferred qualifications", preferred)}
+        {requirementList("Responsibilities and other details", out.requirements.filter((req) => !["mandatory", "preferred"].includes(req.priority)))}
+        <Changes out={out} />
+      </>)}
+      {tab === "Resume Preview" && <Preview text={out.tailored_text} />}
+      {tab === "Match Report" && <>
+        <p className="small muted">Keyword coverage describes overlap with the job text. It does not predict ATS decisions or hiring outcomes.</p>
+        <p className="small">Provider configured: {out.execution.configured_provider} · {out.execution.generation_batches} rewrite batches · {out.execution.validation_rejections} rejected proposals · {out.execution.refinement_attempts} refinements · {(out.execution.elapsed_ms / 1000).toFixed(1)} s</p>
+        <ul className="small">{out.ats_check.map((check) => <li className={check.ok ? "ok" : "bad"} key={check.text}>{check.text}</li>)}</ul>
+        {out.dropped.length > 0 && <ul>{out.dropped.map((drop) => <li key={drop}>{drop}</li>)}</ul>}
+      </>}
+    </section>
+    {reviewing && <p className="small" role="status">Validating and rebuilding the PDFs…</p>}
+    {reviewError && <p className="small bad" role="alert">{reviewError}</p>}
+    <div className="inline">
+      <a className="btn pri" href={urls.resume} download={out.files.resume.name}>Download PDF</a>
+      <a className="btn" href={urls.report} download={out.files.report.name}>Match report</a>
+      {out.original_pdf_available && <button type="button" className="btn" onClick={() => void downloadOriginal()}>Download original PDF</button>}
+      {onPicks && <button type="button" className="btn" disabled={busy} onClick={onPicks}>Show my picks</button>}
+    </div>
+  </div>;
 }

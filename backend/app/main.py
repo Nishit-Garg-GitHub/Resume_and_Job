@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import date
+import hashlib
 import io
 import re
 import secrets
@@ -20,8 +21,9 @@ from typing import Literal
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from . import db
@@ -30,7 +32,7 @@ from .access import (MAX_FILE_BYTES, MAX_TEXT_CHARS, PUBLIC_DEMO, ApiWriteLimits
 from .config import settings
 from .llm import get_reader
 from .llm.offline import OfflineReader
-from .models import CanonicalJob, ProfileFact, User
+from .models import CanonicalJob, ProfileFact, ResumeDocument, TailoringDraft, User
 from .pipeline import run as pipeline_run
 from .pipeline.sources import snapshot
 from .services import master as master_svc
@@ -111,7 +113,7 @@ class RunIn(BaseModel):
     greenhouse: list[str] = Field(default_factory=list, max_length=10)
     lever: list[str] = Field(default_factory=list, max_length=10)
     ashby: list[str] = Field(default_factory=list, max_length=10)
-    roles: list[Literal["ai_ml", "data_science", "product", "backend", "full_stack"]] = Field(default_factory=list, max_length=5)
+    roles: list[Literal["ai_ml", "data_science", "product", "backend", "frontend", "full_stack", "software"]] = Field(default_factory=list, max_length=7)
     github_limit: int | None = Field(default=None, ge=1, le=2000)  # for "github_india": read only the first N rows
     use_model: bool = False  # bulk ingest uses the rules reader; the model reads on demand in chat
 
@@ -124,8 +126,10 @@ def health():
 
 @app.get("/api/v1/me")
 def me(user: User = Depends(current_user), s: Session = Depends(db.get_session)):
+    document = s.get(ResumeDocument, user.id)
     return {"id": user.id, "prefs": {"min_pay_month": user.min_pay_month, "work_modes": user.work_modes},
-            "facts": profile_svc.facts_view(s, user.id), "unconfirmed": user.unconfirmed or [], "has_resume": bool(user.resume_text)}
+            "facts": profile_svc.facts_view(s, user.id), "unconfirmed": user.unconfirmed or [], "has_resume": bool(user.resume_text),
+            "resume_filename": document.filename if document else None}
 
 
 @app.patch("/api/v1/me/prefs")
@@ -143,17 +147,39 @@ def set_prefs(body: Prefs, user: User = Depends(current_user), s: Session = Depe
 async def upload_resume(file: UploadFile | None = File(default=None), text: str | None = Form(default=None),
                         create_profile: bool = Form(default=False), token: str = Depends(require_visitor),
                         user: User = Depends(current_user), s: Session = Depends(db.get_session)):
-    content, links = await _read_document(file, text, "resume")
+    content, links, pdf = await _read_document(file, text, "resume")
     selector = secrets.token_urlsafe(18) if create_profile or user.id == PUBLIC_DEMO else None
     uid = profile_id(token, selector) if selector else user.id
-    result = await run_in_threadpool(profile_svc.ingest_resume, s, uid, content, OfflineReader(), links)
+    filename = _filename(file.filename if file else "resume.txt")
+    result = await run_in_threadpool(profile_svc.ingest_resume, s, uid, content, OfflineReader(), links, filename, pdf)
     return result | {"profile": selector}
+
+
+def _filename(name: str | None) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]", "", re.split(r"[/\\]", name or "resume.pdf")[-1])[:255] or "resume.pdf"
+
+
+@app.get("/api/v1/me/resume/original")
+def original_resume(user: User = Depends(current_user), _: str = Depends(require_visitor), s: Session = Depends(db.get_session)):
+    document = s.get(ResumeDocument, user.id)
+    if document is None or not document.pdf:
+        raise HTTPException(404, "This profile has no original PDF. Upload the original PDF to enable comparison.")
+    from urllib.parse import quote
+
+    return Response(document.pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.filename)}"})
 
 
 def _document_text(data: bytes, name: str, label: str) -> tuple[str, list[dict]]:
     from .tailor.pdftext import pdf_links, read_any
 
     is_pdf = data[:4] == b"%PDF"
+    if label == "job description" and name.lower().endswith(".docx") and not is_pdf:
+        from .tailor.docx import docx_text
+        try:
+            return docx_text(data), []
+        except ValueError as exc:
+            raise HTTPException(422, "Couldn't read this DOCX. Upload an unlocked DOCX, PDF, or TXT file.") from exc
     if not is_pdf and not name.lower().endswith(".txt"):
         raise HTTPException(422, f"Upload a readable PDF or plain-text {label}.")
     try:
@@ -170,20 +196,23 @@ def _document_text(data: bytes, name: str, label: str) -> tuple[str, list[dict]]
         raise HTTPException(422, f"Couldn't read the {label}. Try a text-based PDF or a plain-text file.") from exc
 
 
-async def _read_document(file: UploadFile | None, text: str | None, label: str) -> tuple[str, list[dict]]:
+async def _read_document(file: UploadFile | None, text: str | None, label: str) -> tuple[str, list[dict], bytes | None]:
     links: list[dict] = []
+    pdf = None
     if file is not None:
         data = await file.read(MAX_FILE_BYTES + 1)
         if len(data) > MAX_FILE_BYTES:
             raise HTTPException(413, f"Each {label} file must be under 5 MB.")
         content, links = await run_in_threadpool(_document_text, data, file.filename or "", label)
+        if label == "resume" and data.startswith(b"%PDF"):
+            pdf = data
     else:
         content = (text or "").strip()
     if len(content) > MAX_TEXT_CHARS:
         raise HTTPException(413, f"The {label} has too much text.")
     if len(content) < 80 or (label == "job description" and not readable(content)):
         raise HTTPException(422, f"Couldn't read enough text from that {label}. Try a text-based PDF or paste the text.")
-    return content, links
+    return content, links, pdf
 
 
 @app.get("/api/v1/sample/resume")
@@ -322,22 +351,23 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
                         jd_text: str | None = Form(default=None), job_id: int | None = Form(default=None),
                         company: str = Form(default=""), role: str = Form(default=""), confirm: str = Form(default=""),
                         pages: int = Form(default=1), use_saved_resume: bool = Form(default=False), job_url: str | None = Form(default=None),
-                        general: bool = Form(default=False), user: User = Depends(current_user), s: Session = Depends(db.get_session)):
+                        general: bool = Form(default=False), editable: bool = Form(default=False), token: str = Depends(require_visitor),
+                        user: User = Depends(current_user), s: Session = Depends(db.get_session)):
     """Generate one tailored resume, or a general optimization if no automatic target qualifies."""
-    import base64
-
     from .tailor import run as tailor_run
 
     saved = resume is None and use_saved_resume and bool(user.resume_text)
+    attachment = None
     if resume is not None:
-        r_text, links = await _read_document(resume, None, "resume")
-        r_name = resume.filename or "resume.pdf"
+        r_text, links, _ = await _read_document(resume, None, "resume")
+        r_name = _filename(resume.filename)
     elif saved:
-        r_text, links, r_name = user.resume_text, user.resume_links or [], "resume.txt"
+        attachment = s.get(ResumeDocument, user.id)
+        r_text, links, r_name = user.resume_text, user.resume_links or [], attachment.filename if attachment else "resume.txt"
     else:
         raise HTTPException(422, "Upload a resume or save one on your profile first")
 
-    targets, diagnostics, job, link = [], None, None, None
+    targets, diagnostics, job, link, listing_warning = [], None, None, None, None
     target_count = sum((job_id is not None, bool(job_url and job_url.strip()), jd_file is not None, jd_text is not None, general))
     if target_count > 1:
         raise HTTPException(422, "Choose one job, job description or URL per request.")
@@ -346,8 +376,7 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
         if job is None:
             raise HTTPException(404, "Job not found")
         pick = picks_svc.judge(job, user, profile_svc.profile_dict(s, user.id) if saved else _resume_profile(r_text))
-        if pick["set_aside"] in {"closed", "unverified", "stale", "pay_to_work", "not_eligible"}:
-            raise HTTPException(422, pick["set_aside_text"] + ". Choose another posting.")
+        listing_warning = pick["set_aside_text"]
         if not readable(job.description):
             raise HTTPException(422, "This job has no readable employer description. Upload or paste the description to tailor for it.")
     elif job_url and job_url.strip():
@@ -363,7 +392,7 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
         company, role = company or post.company, role or post.title
         link = {"url": post.url, "source": post.source, "location": post.location}
     elif jd_file is not None or jd_text is not None:
-        jd, _ = await _read_document(jd_file, jd_text, "job description")
+        jd, _, _ = await _read_document(jd_file, jd_text, "job description")
         link = {"url": None, "source": "description file" if jd_file else "pasted text", "location": ""}
     elif not general:
         targets, diagnostics = await run_in_threadpool(_auto_targets, s, user, r_text, saved)
@@ -376,25 +405,93 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
     elif general:
         jd = None
 
+    options = {"company": company.strip()[:80], "role": role.strip()[:120], "confirmed": [x.strip() for x in confirm.split(",") if x.strip()][:30],
+               "max_pages": max(1, min(pages, 3)), "links": links, "preserve_content": True}
     try:
-        out = await run_in_threadpool(tailor_run, r_text, jd, company=company.strip()[:80], role=role.strip()[:120],
-                                      confirmed=[x.strip() for x in confirm.split(",") if x.strip()][:30],
-                                      max_pages=max(1, min(pages, 3)), links=links, preserve_content=True)
+        out = await run_in_threadpool(tailor_run, r_text, jd, **options)
     except ValueError as exc:
         raise HTTPException(422, f"Couldn't read the resume: {exc}") from exc
     res = out.result
+    source = {"kind": "upload" if resume is not None else "profile", "name": r_name}
+    version = _resume_version(r_text, links)
+    meta = {"mode": "general" if general else "targeted", "diagnostics": diagnostics,
+            "job": ({"id": job.id, "title": role, "company": company} if job is not None
+                    else {"id": None, "title": res.jd.title, "company": res.jd.company, **link} if link else None),
+            "source": source, "resume_version": version, "original_pdf_available": bool(attachment and attachment.pdf),
+            "listing_warning": listing_warning,
+            "targets": [{"id": j.id, "company": j.company, "title": j.title, "location": j.location, "score": sc} for j, sc in targets]}
+    draft = None
+    if editable and saved:
+        owner = profile_id(token, "tailoring-drafts")
+        previous = s.scalars(select(TailoringDraft).where(TailoringDraft.owner == owner).order_by(TailoringDraft.created_at.desc()).offset(4)).all()
+        for old in previous:
+            s.delete(old)
+        draft = TailoringDraft(id=secrets.token_urlsafe(24), owner=owner, user_id=user.id,
+                               inputs={"jd": jd, "options": options, "meta": meta}, decisions=res.decisions)
+        s.add(draft)
+        s.commit()
+    return _tailor_response(out, meta, draft.id if draft else None, draft.version if draft else None)
+
+
+def _resume_version(text: str, links: list[dict]) -> str:
+    import json
+
+    return hashlib.sha256(json.dumps([text, links], sort_keys=True).encode()).hexdigest()[:16]
+
+
+class DraftEdit(BaseModel):
+    version: int = Field(ge=1)
+    bullet_id: str = Field(min_length=1, max_length=80)
+    action: Literal["accept", "restore", "edit", "regenerate"]
+    text: str = Field(default="", max_length=1500)
+
+
+@app.post("/api/v1/tailor/{draft_id}/review")
+async def review_tailor(draft_id: str, body: DraftEdit, token: str = Depends(require_visitor),
+                        user: User = Depends(current_user), s: Session = Depends(db.get_session)):
+    from .tailor import run as tailor_run
+
+    draft = s.get(TailoringDraft, draft_id)
+    if draft is None or draft.owner != profile_id(token, "tailoring-drafts") or draft.user_id != user.id:
+        raise HTTPException(404, "This tailoring draft is unavailable in the active profile.")
+    meta = draft.inputs["meta"]
+    if body.version != draft.version or _resume_version(user.resume_text, user.resume_links or []) != meta["resume_version"]:
+        raise HTTPException(409, "The draft or original resume changed. Open the latest version before editing.")
+    prior = {row["bullet_id"]: row for row in draft.decisions}
+    selected = prior.get(body.bullet_id)
+    if not selected:
+        raise HTTPException(404, "Bullet not found in this draft.")
+    overrides = {body.bullet_id: selected["original_text"] if body.action == "restore" else body.text.strip()} if body.action in {"restore", "edit"} else None
+    if body.action == "accept":
+        selected["change_reason"] = "Accepted by the candidate. " + selected["change_reason"].removeprefix("Accepted by the candidate. ")
+    try:
+        out = await run_in_threadpool(tailor_run, user.resume_text, draft.inputs["jd"], **draft.inputs["options"], overrides=overrides,
+                                      regenerate=body.bullet_id if body.action == "regenerate" else None, prior=prior)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    written = s.execute(update(TailoringDraft).where(TailoringDraft.id == draft_id, TailoringDraft.version == body.version)
+                        .values(version=body.version + 1, decisions=out.result.decisions))
+    if not written.rowcount:
+        raise HTTPException(409, "Another review updated this draft. Generate a fresh result before editing again.")
+    s.commit()
+    return _tailor_response(out, meta, draft_id, body.version + 1)
+
+
+def _tailor_response(out, meta: dict, draft_id: str | None, version: int | None) -> dict:
+    import base64
+
     from .tailor import kb
     from .tailor.engine import entry_text, skills_in
 
+    res = out.result
     kw_by_name = {k.kw.name: k.kw.surface for k in res.statuses}
     projects = [{"title": e.title, "kept": True, "matches": [kw_by_name[n] for n in sorted(skills_in(entry_text(e) + " " + (e.tech or ""))) if n in kw_by_name]}
                 for e in res.resume.projects]
     projects += [{"title": d.removeprefix("Project: ").split(" (")[0], "kept": False, "matches": []} for d in res.dropped if d.startswith("Project: ")]
-    return {
-        "mode": "general" if general else "targeted",
-        "diagnostics": diagnostics,
-        "job": ({"id": job.id, "title": role, "company": company} if job is not None
-                else {"id": None, "title": res.jd.title, "company": res.jd.company, **link} if link else None),
+    return meta | {
+        "draft": {"id": draft_id, "version": version} if draft_id else None,
+        "execution": res.execution, "decisions": res.decisions, "evidence": res.evidence, "requirements": res.qualifications,
+        "headline": res.resume.headline, "pages": out.check["pages"], "job_family": res.jd.family, "seniority": res.jd.seniority,
         "projects": projects,
         "files": {"resume": {"name": out.resume_name, "pdf_base64": base64.b64encode(out.resume_pdf).decode()},
                   "report": {"name": out.report_name, "pdf_base64": base64.b64encode(out.report_pdf).decode()}},
@@ -403,9 +500,7 @@ async def tailor_resume(resume: UploadFile | None = File(default=None), jd_file:
                       "cluster": kb.cluster(k.kw.name), "related": k.related} for k in res.statuses],
         "changes": [{"before": b, "after": a, "notes": n} for b, a, n in res.bullet_changes],
         "summary": res.resume.summary, "summary_note": res.summary_note, "candidate": res.resume.name,
-        "targets": [{"id": j.id, "company": j.company, "title": j.title, "location": j.location, "score": sc} for j, sc in targets],
         "tailored_text": out.check["text"],
-        "source": {"kind": "upload" if resume is not None else "profile", "name": r_name},
         "dropped": res.dropped, "rejected": [{"proposal": p, "reason": w} for _, p, w in res.rejected],
     }
 
@@ -447,15 +542,10 @@ def run_pipeline(body: RunIn, s: Session = Depends(db.get_session)):
                 listings += github_india.load(client, limit=body.github_limit)
             except (httpx.HTTPError, ValueError) as exc:
                 errors.append(f"github_india: {type(exc).__name__}")
-    role_patterns = {
-        "ai_ml": r"\b(ai|ml|llm|nlp|machine learning|computer vision|artificial intelligence|applied scientist)\b",
-        "data_science": r"\b(data scien\w*|data analy\w*|decision scien\w*|statistician)\b",
-        "product": r"\b(product (?:manag\w*|analyst|owner|operations|intern)|associate product)\b",
-        "backend": r"\b(back[ -]?end|server[ -]side|api engineer)\b",
-        "full_stack": r"\bfull[ -]?stack\b",
-    }
     if body.roles:
-        patterns = [role_patterns[key] for key in body.roles]
+        from .tailor.jd import FAMILIES
+
+        patterns = [FAMILIES[key] for key in body.roles]
         listings = [row for row in listings if any(re.search(pattern, row.title, re.I) for pattern in patterns)]
     rep = pipeline_run.run(s, listings, get_reader() if body.use_model else OfflineReader(), live, complete_boards=complete)
     rep.errors[:0] = errors

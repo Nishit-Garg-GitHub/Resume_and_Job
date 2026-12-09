@@ -5,12 +5,12 @@ import re
 
 from . import kb
 from .model import JobDescription
-from .pdftext import pdf_text
+from .pdftext import pdf_links, pdf_text
 from .resume_parse import contact_ok, parse
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"\s+", " ", s.replace("’", "'").replace("–", "-")).strip().lower()
+    return re.sub(r"\s+", " ", s.replace("’", "'").replace("–", "-").replace("\u00ad", "")).strip().lower()
 
 
 def _uris(r) -> list[str]:
@@ -66,7 +66,8 @@ def check(pdf: bytes, tailored, jd: JobDescription, pages: int, max_pages: int, 
     ok_entries = bool(back) and len(back.experience) == len(tailored.experience) and len(back.projects) == len(tailored.projects)
     items.append((ok_entries, f"{len(back.experience) if back else 0} roles and {len(back.projects) if back else 0} projects read back with their dates"))
     bullets = [b.text for e in tailored.experience + tailored.projects for b in e.bullets]
-    lost = [b for b in bullets if _norm(b)[:60] not in _norm(text)]
+    normalized = _norm(text)
+    lost = [b for b in bullets if _norm(b).rstrip(".") not in normalized]
     items.append((not lost, f"All {len(bullets)} bullets extract intact" if not lost else f"{len(lost)} bullet(s) didn't extract cleanly"))
     dates = [e.dates for e in tailored.experience + tailored.projects + tailored.education if e.dates]
     missing_dates = [d for d in dates if _norm(d) not in _norm(text)]
@@ -76,6 +77,17 @@ def check(pdf: bytes, tailored, jd: JobDescription, pages: int, max_pages: int, 
         got = set(pdf_uris(pdf))
         lost = [u for u in want_links if u not in got]
         items.append((not lost, f"All {len(want_links)} links from your PDF kept clickable" if not lost else f"Link(s) not kept: {', '.join(lost)}"))
+    if tailored.line_links:
+        annotations = pdf_links(pdf)
+        wanted = [(line.lstrip("• ").strip(), anchor, uri) for line, links in tailored.line_links.items() for anchor, uri in links.items()]
+        matched = sum(any(str(row["uri"]) == uri and _norm(anchor) in _norm(row["anchor"]) and
+                          (_norm(row["line"]).strip("• ") in _norm(line) or _norm(line) in _norm(row["line"]))
+                          for row in annotations) for line, anchor, uri in wanted)
+        items.append((matched == len(wanted), f"{matched} of {len(wanted)} line-specific hyperlink labels and destinations verified"))
+    if original is not None and original.education:
+        evidence = [entry.dates for entry in original.education if entry.dates]
+        statuses = re.findall(r"\b(?:pursuing|ongoing|expected|present)\b", " ".join(" ".join(e.header) for e in original.education), re.I)
+        items.append((all(_norm(value) in normalized for value in evidence + statuses), "Education dates and stated study status present"))
     c = contact_ok(back) if back else {"email": False, "phone": False}
     items.append((c["email"], "Email in the header"))
     items.append((c["phone"], "Phone number in the header"))

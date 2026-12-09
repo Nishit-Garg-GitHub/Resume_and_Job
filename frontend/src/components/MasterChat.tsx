@@ -4,217 +4,247 @@ import type { Inbox, Me, Pick } from "../types";
 import { Composer, Menu } from "./Composer";
 import Funnel from "./Funnel";
 import { TailoredCard } from "./TailorResult";
+import { emptyInput, TailoringWorkspace, type TailorInput } from "./TailoringWorkspace";
 import { Logo, PotentialBadge, where } from "./bits";
 
-type M = {
-  role: "u" | "a"; text: string; picks?: number[]; cards?: Pick[]; suggestions?: string[];
-  tailored?: TailorOut; upload?: boolean;
-};
-const START = ["Which of these can I realistically get?", "Are any of these already closed?", "Why were some jobs set aside?", "What does each one pay?", "Which skills am I missing?"];
-const I = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
-/** What to tailor for: one of our picks, a job link the user pasted, or a job description pasted as text. */
-type Target = { label: string; job_id?: number; job_url?: string; jd_text?: string; jd_file?: File; general?: boolean };
-const targetOf = (j: Pick): Target => ({ label: `${j.title} at ${j.company}`, job_id: j.id });
-const LINK = /https?:\/\/[^\s<>"']+/i;
+type Message = { role: "u" | "a"; text: string; picks?: number[]; suggestions?: string[]; tailored?: TailorOut };
+const START = ["Find AI/ML internships in Bengaluru.", "Find remote backend development jobs.", "Why were some jobs set aside?"];
+const Icon = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 
 export default function MasterChat({ inbox, me, tailorJob, onTailorJobDone, onFocus, onOpen, onShowAside, onChanged }: {
   inbox: Inbox | null; me: Me | null; tailorJob: number | null; onTailorJobDone: () => void; onFocus: (f: Focus | null) => void;
   onOpen: (id: number) => void; onShowAside: () => void; onChanged: () => Promise<void>;
 }) {
-  const [msgs, setMsgs] = useState<M[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [pending, setPending] = useState<Target | null>(null); // what the next upload is tailored for, if any
+  const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
+  const [draft, setDraft] = useState<TailorInput | null>(null);
+  const [freshFilename, setFreshFilename] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const result = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
-  const descriptionFile = useRef<HTMLInputElement>(null);
-  const asked = useRef<number | null>(null);
-  const [intro, setIntro] = useState<"fresh" | "back" | null>(null); // decided once, so the welcome doesn't turn into a second summary after tailoring
-  useEffect(() => { if (me && intro === null) setIntro(me.has_resume ? "back" : "fresh"); }, [me, intro]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [msgs, busy]);
+  const requestedJob = useRef<number | null>(null);
+  const controller = useRef<AbortController | null>(null);
 
-  // "Tailor my resume for this job" from a job card lands here, in the chat
+  const resumeName = freshFilename || me?.resume_filename || (me?.has_resume ? "Saved original resume" : null);
+  const name = String(me?.facts.find((fact) => fact.field === "name")?.value.value ?? "");
+  const add = (message: Message) => setMessages((current) => [...current, message]);
+  const lastResult = [...messages].reverse().find((message) => !!message.tailored)?.tailored;
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [messages, busy]);
+  useEffect(() => () => controller.current?.abort(), []);
+
+  function open(input: TailorInput) {
+    setError(null);
+    setRetry(null);
+    setDraft(input);
+  }
+
+  function openJob(job: { id: number; title: string; company: string }) {
+    open({ ...emptyInput("recommended"), jobId: job.id, jobLabel: job.title + " at " + job.company });
+  }
+
   useEffect(() => {
-    if (tailorJob == null) { asked.current = null; return; }
-    if (asked.current === tailorJob || !me || busy) return;
-    asked.current = tailorJob;
-    api.job(tailorJob).then((j) => { onTailorJobDone(); tailorFor(targetOf(j), `Tailor my resume for ${j.title} at ${j.company}`); })
-      .catch((error: Error) => { onTailorJobDone(); setErr(error.message); });
-  }, [tailorJob, onTailorJobDone, me, busy]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (tailorJob == null) { requestedJob.current = null; return; }
+    if (requestedJob.current === tailorJob || !me || busy) return;
+    requestedJob.current = tailorJob;
+    api.job(tailorJob).then((job) => { onTailorJobDone(); openJob(job); })
+      .catch((reason: Error) => { onTailorJobDone(); setError(reason.message); });
+  }, [tailorJob, onTailorJobDone, me, busy]);
 
-  const name = String(me?.facts.find((f) => f.field === "name")?.value.value ?? "");
-  const first = name.split(" ")[0];
-  const byId = (ids?: number[]) => (ids ?? []).map((id) => inbox?.picks.find((p) => p.id === id)).filter(Boolean) as Pick[];
-  const add = (m: M) => setMsgs((xs) => [...xs, m]);
-
-  async function send(q: string) {
-    if (!q.trim() || busy) return;
-    const link = LINK.exec(q)?.[0];
-    if (link && (q.trim().startsWith(link) || q.length < 200)) { setText(""); return tailorFor({ label: "this job posting", job_url: link.replace(/[).,]+$/, "") }, q); }
-    if (q.trim().length >= 400) { setText(""); return tailorFor({ label: "this job description", jd_text: q.trim() }, q.trim().slice(0, 240) + "…"); }
-    setBusy("Checking your picks…"); setErr(null); setRetry(null); setText("");
-    add({ role: "u", text: q });
-    try {
-      const r = await api.master(q);
-      add({ role: "a", text: r.text, picks: r.picks, suggestions: r.suggestions });
-      onFocus(r.focus ?? null); // the picks list shows what this answer is about
-    } catch (e) { setErr((e as Error).message); setRetry(() => () => { void send(q); }); } finally { setBusy(null); }
-  }
-
-  async function generate(target: Target | null) {
-    setBusy(target?.job_url ? "Reading the employer posting and tailoring your resume..."
-      : target?.general ? "Optimizing your resume for ATS readability..."
-      : target ? `Tailoring your resume for ${target.label}...`
-      : "Checking verified jobs for one suitable target...");
-    setErr(null);
-    setRetry(null);
-    try {
-      const fd = new FormData();
-      fd.append("use_saved_resume", "true");
-      if (target?.job_id != null) fd.append("job_id", String(target.job_id));
-      if (target?.job_url) fd.append("job_url", target.job_url);
-      if (target?.jd_text) fd.append("jd_text", target.jd_text);
-      if (target?.jd_file) fd.append("jd_file", target.jd_file);
-      if (target?.general) fd.append("general", "true");
-      add({ role: "a", text: "", tailored: await api.tailor(fd) });
-    } catch (error) {
-      setErr((error as Error).message);
-      setRetry(() => () => { void generate(target); });
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  function tailorFor(target: Target, said: string) {
-    if (busy) return;
-    if (said) add({ role: "u", text: said });
-    setErr(null);
-    setRetry(null);
-    if (!me?.has_resume) {
-      setPending(target);
-      add({ role: "a", text: `Upload your resume to continue with ${target.label}.`, upload: true });
+  async function send(input: string) {
+    const query = input.trim();
+    if (!query || busy) return;
+    setError(null); setRetry(null); setText("");
+    add({ role: "u", text: query });
+    if (/\b(?:show|explain)\b.*\b(?:rewrites?|changes?|changed|bullets?)\b/i.test(query)) {
+      if (lastResult) {
+        add({ role: "a", text: "The latest result reviewed " + lastResult.decisions.length + " bullets and substantively rewrote "
+          + lastResult.execution.substantive_changes + ". Open Experience Changes or Project Changes to see each decision." });
+        result.current?.scrollIntoView({ block: "start" });
+      } else add({ role: "a", text: "Generate a tailored resume to see individual bullet changes." });
       return;
     }
-    void generate(target);
+    if (/\b(?:why|am i)\b.*\b(?:eligible|qualif\w+)\b.*\b(?:this|that|role|job)\b/i.test(query) && lastResult) {
+      const gaps = lastResult.requirements.filter((item) => item.priority === "mandatory" && !["met", "demonstrated"].includes(item.status));
+      add({ role: "a", text: gaps.length ? gaps.slice(0, 6).map((item) => item.evidence + " — " + item.reason).join("\n")
+        : "The last report found no unresolved mandatory requirement among the statements it could assess." });
+      return;
+    }
+    if (/^(?:https?:\/\/)\S+$/i.test(query) || /^(?:tailor|use|open)\b.*https?:\/\//i.test(query)) {
+      const url = query.match(/https?:\/\/[^\s<>"']+/i)?.[0]?.replace(/[).,]+$/, "") ?? "";
+      open({ ...emptyInput("url"), url });
+      return;
+    }
+    if (/\b(?:paste|add|provide)\b.*\b(?:job description|posting|jd)\b/i.test(query)) { open(emptyInput("text")); return; }
+    if (/\b(?:upload|attach)\b.*\b(?:job description|jd)\b/i.test(query)) { open(emptyInput("document")); return; }
+    if (/\b(?:optimi[sz]e|tailor)\b.*\b(?:general(?:ly)?|ats readability)\b/i.test(query)) { open(emptyInput("general")); return; }
+    if (/^(?:please\s+)?(?:tailor|optimi[sz]e)\s+(?:my|this|the)\s+resume\b/i.test(query)) {
+      const previous = lastResult?.job;
+      if (previous?.id && /\bthis (?:job|role)\b/i.test(query)) openJob({ id: previous.id, title: previous.title, company: previous.company });
+      else open(draft ?? emptyInput("recommended"));
+      return;
+    }
+    setBusy("Checking your picks…");
+    try {
+      const answer = await api.master(query);
+      add({ role: "a", text: answer.text, picks: answer.picks, suggestions: answer.suggestions });
+      onFocus(answer.focus ?? null);
+    } catch (reason) { setError((reason as Error).message); setRetry(() => () => { void send(query); }); }
+    finally { setBusy(null); }
   }
 
-  async function uploadResume(f: File | undefined) {
-    if (!f || busy) return;
-    if (file.current) file.current.value = "";
-    setErr(null);
-    setRetry(null);
-    setBusy("Reading your resume and creating your profile...");
-    const target = pending;
+  async function generate(input: TailorInput) {
+    if (!resumeName || busy) return;
+    const request = new AbortController();
+    controller.current = request;
+    setBusy(input.mode === "general" ? "Optimizing formatting and checking the PDF…" : "Mapping evidence, reviewing rewrites, and preparing your PDFs…");
+    setError(null);
+    const form = new FormData();
+    form.append("use_saved_resume", "true");
+    form.append("editable", "true");
+    form.append("pages", String(input.pages));
+    if (input.mode === "general") form.append("general", "true");
+    if (input.mode === "recommended" && input.jobId) form.append("job_id", String(input.jobId));
+    if (input.mode === "text") form.append("jd_text", input.description);
+    if (input.mode === "url") form.append("job_url", input.url.trim());
+    if (input.mode === "document" && input.document) form.append("jd_file", input.document);
+    try {
+      const output = await api.tailor(form, request.signal);
+      if (request.signal.aborted) return;
+      add({ role: "a", text: "", tailored: output });
+      setDraft(null);
+    } catch (reason) {
+      if (!request.signal.aborted) setError((reason as Error).message);
+    } finally {
+      if (controller.current === request) { controller.current = null; setBusy(null); }
+    }
+  }
+
+  async function uploadResume(f: File) {
+    if (busy) return;
+    setError(null); setRetry(null); setBusy("Reading your original resume and activating your profile…");
     try {
       const saved = await api.resume(f, "", true);
       if (!saved.profile) throw new Error("Couldn't activate the new profile. Try uploading again.");
       activateProfile({ id: saved.profile, label: saved.candidate || "Uploaded resume" });
-      setPending(null);
-      setIntro("back");
-      setMsgs([{ role: "u", text: `My resume: ${f.name}` }, {
-        role: "a", text: `${saved.candidate ? saved.candidate + "'s" : "Your"} profile is active. Your picks use the original resume.`,
+      setFreshFilename(f.name);
+      setMessages([{ role: "u", text: "My resume: " + f.name }, {
+        role: "a", text: (saved.candidate ? saved.candidate + "'s" : "Your") + " profile is active. Your picks use the original resume.",
         suggestions: START,
       }]);
+      setDraft((previous) => previous ?? emptyInput("recommended"));
       void onChanged();
-    } catch (error) {
-      setErr((error as Error).message);
+    } catch (reason) {
+      setError((reason as Error).message);
       setRetry(() => () => { void uploadResume(f); });
-      setBusy(null);
-      return;
-    }
-    await generate(target);
+    } finally { setBusy(null); }
   }
 
-  function uploadDescription(f: File | undefined) {
-    if (descriptionFile.current) descriptionFile.current.value = "";
-    if (f) tailorFor({ label: f.name, jd_file: f }, `Tailor for this job description: ${f.name}`);
-  }
-
-  const upload = (big?: boolean) => (
-    <button type="button" className={big ? "btn pri upload-cta" : "btn"} disabled={!!busy} onClick={() => file.current?.click()}>
-      <I d="M12 16V4M6 10l6-6 6 6M5 20h14" /> {big ? "Upload resume" : "Tailor a new resume"}
-    </button>
-  );
-
-  const last = msgs[msgs.length - 1];
-  const fresh = intro === "fresh";
-  const sugg = busy ? [] : last?.role === "a" ? last.suggestions ?? [] : msgs.length === 0 && !fresh && me ? START : [];
-  return (
-    <div className="mchat">
-      <div className="mscroll">
-        <div className="msg a first">
-          <b>Master chat</b>
-          {!intro ? <p>Loading…</p> : fresh ? (
-            <>
-              <p>Upload your resume to create your profile and see your picks. I can tailor it for one verified job or optimize it for general use.</p>
-              <p className="small muted">Use a PDF or text file. Have a job in mind? Paste its employer link or upload its description.</p>
-              <div className="inline cta-row">{upload(true)}</div>
-            </>
-          ) : (
-            <>
-              <p>{first ? `Hi ${first}.` : "Hi."} {inbox ? `I checked ${inbox.stages[0]?.count ?? 0} listings against your resume. ${inbox.shown} passed every check and ${inbox.set_aside} were set aside.` : "Loading your picks…"} Answers come from those checks, not from a guess.</p>
-              {inbox && <Funnel stages={inbox.stages} />}
-              <div className="inline cta-row">{upload()}</div>
-            </>
-          )}
-        </div>
-        {msgs.map((m, i) => m.role === "u" ? <div key={i} className="msg u">{m.text}</div> : (
-          <div key={i} className="msg a">
-            {m.text && <p className="pre">{m.text}</p>}
-            {m.upload && <div className="inline cta-row">{upload(true)}</div>}
-            {m.tailored && <TailoredCard out={m.tailored} busy={!!busy}
-              onPicks={() => { onFocus(null); void onChanged(); }}
-              onTarget={(target) => tailorFor({ label: `${target.title} at ${target.company}`, job_id: target.id }, `Tailor my resume for ${target.title} at ${target.company}`)} />}
-            {(m.cards ?? byId(m.picks)).length > 0 && <Carousel picks={m.cards ?? byId(m.picks)} onOpen={onOpen} onTailor={busy ? undefined : (p) => tailorFor(targetOf(p), `Tailor my resume for ${p.title} at ${p.company}`)} />}
-          </div>
-        ))}
-        {busy && <div className="msg a muted" role="status">{busy}</div>}
-        {err && <div className="msg a" role="alert"><p className="bad small">{err}</p>{retry && <button type="button" className="btn" disabled={!!busy} onClick={retry}>Retry</button>}</div>}
-        {sugg.length > 0 && <div className="sugg">{sugg.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>}
-        <div ref={end} />
+  const visibleMessages = messages.map((message, index) => {
+    const picks = (message.picks ?? []).flatMap((id) => inbox?.picks.filter((p) => p.id === id) ?? []);
+    return message.role === "u" ? <div key={index} className="msg u">{message.text}</div> : (
+      <div key={index} className="msg a" ref={message.tailored === lastResult && message.tailored ? result : undefined}>
+        {message.text && <p className="pre">{message.text}</p>}
+        {message.tailored && <TailoredCard out={message.tailored} busy={!!busy}
+          onReviewed={(output) => setMessages((all) => all.map((m, i) => i === index ? { ...m, tailored: output } : m))}
+          onPicks={() => { onFocus(null); void onChanged(); }} onTarget={openJob} />}
+        {picks.length > 0 && <Carousel picks={picks} onOpen={onOpen} onTailor={busy ? undefined : openJob} />}
       </div>
-      <input ref={file} type="file" accept=".pdf,.txt,application/pdf,text/plain" hidden aria-label="Resume file" onChange={(e) => uploadResume(e.target.files?.[0])} />
-      <input ref={descriptionFile} type="file" accept=".pdf,.txt,application/pdf,text/plain" hidden aria-label="Job description file" onChange={(e) => uploadDescription(e.target.files?.[0])} />
-      <Composer value={text} onChange={setText} onSend={() => send(text)} busy={!!busy} placeholder={fresh && !me?.has_resume ? "Upload your resume, or paste a job link to tailor for" : "Ask about your picks, or paste a job link to tailor for it"} label="Ask about your picks"
-        footer={<>
-          <span className="grow" />
-          <Menu label="Actions" icon={<I d="M13 3L4 14h7l-1 7 9-11h-7z" />}>
-            <button type="button" role="menuitem" onClick={() => file.current?.click()}>Tailor a resume</button>
-            <button type="button" role="menuitem" disabled={!!busy} onClick={() => descriptionFile.current?.click()}>Upload a job description</button>
-            <button type="button" role="menuitem" disabled={!!busy} onClick={() => tailorFor({ label: "general optimization", general: true }, "Optimize my resume for general use")}>General resume optimization</button>
-            <button type="button" role="menuitem" onClick={onShowAside}>Show set-aside jobs</button>
-            <a href="#/how" role="menuitem">How the checks work</a>
-          </Menu>
-          <button type="button" className="fbtn" disabled={!!busy} onClick={() => file.current?.click()} title="Attach your resume"><I d="M21 12l-8.5 8.5a5 5 0 01-7-7L14 5a3.3 3.3 0 014.7 4.7L10 18.5a1.7 1.7 0 01-2.4-2.4L15 8.8" /> Attach</button>
-        </>} />
+    );
+  });
+  const suggestions = busy ? [] : (messages.at(-1)?.suggestions ?? (!messages.length && me ? START : []));
+
+  return <div className="mchat">
+    <div className="mscroll">
+      <div className="msg a first">
+        <b>Master chat</b>
+        {!me && !resumeName ? <p>Loading your profile…</p> : resumeName ? (
+          <>
+            <p>{name ? "Hi " + name.split(" ")[0] + ". " : ""}{inbox ? inbox.shown + " picks passed the recommendation checks. " + inbox.set_aside + " were set aside." : "Checking your picks…"}</p>
+            {inbox && <Funnel stages={inbox.stages} />}
+          </>
+        ) : <p>Upload your original resume to activate your profile. You can add a job description before or after uploading.</p>}
+        <div className="inline cta-row">
+          <button type="button" className="btn pri" onClick={() => open(emptyInput(resumeName ? "recommended" : "general"))} disabled={!!busy}>Open tailoring workspace</button>
+          {!resumeName && <button type="button" className="btn" onClick={() => file.current?.click()} disabled={!!busy}>Upload resume</button>}
+        </div>
+      </div>
+      {visibleMessages}
+      {!draft && busy && <div className="msg a muted" role="status">{busy}</div>}
+      {!draft && error && <div className="msg a" role="alert"><p className="bad small">{error}</p>{retry && <button type="button" className="btn" disabled={!!busy} onClick={retry}>Retry</button>}</div>}
+      {suggestions.length > 0 && <div className="sugg">{suggestions.map((s) => <button key={s} onClick={() => void send(s)}>{s}</button>)}</div>}
+      <div ref={end} />
     </div>
-  );
+    <input ref={file} type="file" accept=".pdf,.txt" hidden aria-label="Resume file" onChange={(event) => {
+      const f = event.target.files?.[0]; event.target.value = ""; if (f) void uploadResume(f);
+    }} />
+    {draft && <TailoringWorkspace draft={draft} onChange={setDraft} resumeName={resumeName} loading={busy} error={error}
+      jobs={inbox?.picks ?? []} onResume={(f) => void uploadResume(f)} onGenerate={() => void generate(draft)}
+      onClose={() => { setDraft(null); setError(null); }} onCancel={() => { controller.current?.abort(); setError(null); }} />}
+    <Composer value={text} onChange={setText} onSend={() => void send(text)} busy={!!busy} placeholder="Ask about your picks or open resume tailoring" label="Ask about your picks"
+      footer={<><span className="grow" />
+        <Menu label="Actions" icon={<Icon d="M13 3L4 14h7l-1 7 9-11h-7z" />}>
+          <button type="button" role="menuitem" onClick={() => open(emptyInput("recommended"))}>Tailor for a job</button>
+          <button type="button" role="menuitem" onClick={() => open(emptyInput("text"))}>Paste job description</button>
+          <button type="button" role="menuitem" onClick={() => open(emptyInput("document"))}>Upload a job description</button>
+          <button type="button" role="menuitem" onClick={() => open(emptyInput("url"))}>Use a job URL</button>
+          <button type="button" role="menuitem" onClick={() => open(emptyInput("general"))}>General resume optimization</button>
+          <button type="button" role="menuitem" onClick={onShowAside}>Show set-aside jobs</button>
+          <a href="#/how" role="menuitem">How the checks work</a>
+        </Menu>
+        <button type="button" className="fbtn" disabled={!!busy} onClick={() => file.current?.click()} title="Attach your original resume">Attach resume</button>
+      </>} />
+  </div>;
 }
 
 function Carousel({ picks, onOpen, onTailor }: { picks: Pick[]; onOpen: (id: number) => void; onTailor?: (p: Pick) => void }) {
+
   const row = useRef<HTMLDivElement>(null);
+
   const by = (d: number) => row.current?.scrollBy({ left: d * 240, behavior: "smooth" });
+
   return (
+
     <div className="more">
+
       <div className="more-head"><b>Picks</b><span className="grow" />
+
         <button className="ibtn" aria-label="Previous" onClick={() => by(-1)}>‹</button>
+
         <button className="ibtn" aria-label="Next" onClick={() => by(1)}>›</button>
+
       </div>
+
       <div className="more-row" ref={row}>
+
         {picks.map((p) => (
+
           <div key={p.id} className="mcard">
+
             <button className="mc-open" onClick={() => onOpen(p.id)}>
+
               <span className="mc-co"><Logo name={p.company} size={18} /> {p.company} <span className="grow" /> <PotentialBadge pick={p} /></span>
+
               <span className="muted small">{where(p)}</span>
+
               <b>{p.title}</b>
+
               <span className="muted small">{p.set_aside ? p.set_aside_text : p.summary}</span>
+
             </button>
+
             <button className="mc-tailor" disabled={!onTailor} onClick={() => onTailor?.(p)}>Tailor resume for this job</button>
+
           </div>
+
         ))}
+
       </div>
+
     </div>
+
   );
+
 }

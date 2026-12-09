@@ -15,54 +15,18 @@ Also available as `POST /api/v1/tailor` and in the Master chat of the web app, i
 
 ## What it does
 
-1. **Reads the resume** (`tailor/pdftext.py`, `tailor/resume_parse.py`): pdfplumber keeps word spacing in LaTeX
-   PDFs; headings, roles, dates, wrapped bullets, projects with tech lines, and `Category: a, b` skills.
-2. **Reads the JD** (`tailor/jd.py`): every skill and concept from the knowledge base (`tailor/kb.py`: about 120
-   hand-checked skills plus about 1,200 from the skill knowledge graph, see below),
-   weighted by section (required 3, responsibilities 2, preferred 1.5), repetition and the title, and recorded
-   **in the JD's own spelling** ("React.js", "PostgreSQL", "DRF").
-3. **Tailors** (`tailor/engine.py`):
-   - renames tools the resume already names into the JD's spelling (Postgres → PostgreSQL);
-   - adds one honest implication per bullet where a tool proves a concept the JD asks for
-     (Pytest → "(unit testing)", OpenAI embeddings → "(GenAI)");
-   - replaces weak openers ("Worked on" → "Developed", "Responsible for writing" → "Wrote");
-   - orders bullets and projects by JD relevance (most relevant first; nothing dropped here);
-   - **Skills** keeps the resume's own categories and wording ("JavaScript (ES6+)", "Next.js 15"): items the job asks
-     for move to the front of their category, tools are renamed in place to the posting's spelling, and a job keyword
-     the resume proves elsewhere is added to a fitting category (concepts to "Concepts", never to Coursework);
-   - **Summary**: an existing summary keeps its sentences in order, in the posting's spelling, plus a closing
-     "Applying for the <role> role at <company>, with hands-on <skills the resume shows>". With no summary, one is
-     written from facts in the resume (degree, graduation year, roles, skills shown). An LLM summary is used only if
-     every number (digits or words: "six months") and skill in it is in the resume and it states no new duration;
-     otherwise the rule-based one is kept. The card says which ("Summary" line).
-4. **Renders** (`tailor/render.py`) a **one-page**, single-column PDF: built-in Helvetica, real text only, standard
-   headings, no tables or text boxes, dates on the role's line. To fit, it first steps type size and spacing down
-   (10.6 pt to 9.0 pt), then drops, in order: projects with no job keyword (never the top two), the least relevant
-   bullets (never an entry's last bullet; bullets with numbers last), then extra projects beyond two. Anything left
-   out is listed on the card and in the match report. Dates, headings, contact details and education are never dropped.
-   **Hyperlinks are kept**: `pdftext.pdf_links` reads every link annotation in the uploaded PDF with its anchor
-   words and line, `links.assign` ties each to the contact line, its own project or role header, or its bullet
-   (so a project's "GitHub" link stays with that project after reordering), and the renderer writes them back as
-   clickable links. For the saved resume the links are stored with it (`app_user.resume_links`).
-5. **Reads the PDF back** (`tailor/atscheck.py`) the way an ATS does and checks: text extracts, name first,
-   headings recognised, every role/project/bullet intact, email and phone present, page count, plain file name,
-   every date kept, and every link from the uploaded PDF still clickable (read from the output's annotations).
-   Then scores keyword coverage before and after.
+The web API previously passed the preservation flag into model selection and wording changes. That prevented both Groq and Anthropic from rewriting bullets, limited the deterministic path to spelling substitutions, and kept existing summaries verbatim. The PDF already rendered the engine's proposed bullet field. The earlier validator also checked small sets of words and numbers without an independent review of responsibilities, ownership, or missing original facts.
 
-## The honesty rules (enforced in code, tested)
+1. Parse the original into named sections, dated entries, and individual bullets. Each bullet gets an evidence ID, source line when recoverable, action, method, ownership, tools, quantities, and relevant requirement IDs.
+2. Classify job text as responsibilities, mandatory or preferred qualifications, role details, or boilerplate. Duration tied to a technology is assessed only against resume evidence that documents duration for that technology.
+3. When configured, a writer proposes edits in batches. A separate reviewer checks each candidate using quoted evidence from the original bullet. The engine also checks numbers, qualifiers, known technologies, claim scope, and hyperlink labels. One refinement pass per batch is allowed. Provider failures and rejected variants are visible in the report.
+4. The local writer can restructure action, method and outcome clauses using the existing wording. It retains a bullet when a stronger supported revision is unavailable. The summary and capability headline draw from relevant original experience and preserve stated duration.
+5. The workspace separates original resume, target and mode. It stores editable results inside the visitor session. Accepting, rejecting or editing a bullet creates a revision, and edited text is validated before export. General optimization and explicit tailoring remain available even when no verified job qualifies for recommendations.
+6. Render a single-column resume and read it back to check complete bullet text, dates, education status, page count and links. Certification links are scoped to their individual line. The layout targets the requested length and adds pages when needed to preserve material content.
 
-| Never | How it's enforced |
-|---|---|
-| Add a skill or tool the resume doesn't show | Missing keywords are reported, not written. `test_missing_keywords_never_appear_in_resume` |
-| Move a tool into a role where it wasn't used | Each bullet may only name skills from its own role (plus one-way implications). `validate()` |
-| Change or invent a number | Any number in a rewrite must exist in the original bullet. `test_no_bullet_gains_a_number` |
-| Let an LLM bypass the rules | Model rewrites (Claude or Groq) go through the same `validate()`; failures fall back and are listed in the report. `test_claude_rewrites_are_validated` |
-| Put confirmed-but-unproven skills into experience | `--confirm` adds to Skills only. `test_confirmed_skill_goes_to_skills_only` |
+Career gaps are shown in the match report. Related technologies and self-reported skills have distinct labels. Keyword coverage and the bullet relevance signals describe internal comparisons against a posting.
 
-Why: a keyword-stuffed resume gets through the ATS and then fails the technical interview or background check.
-The report lists gaps as learning targets instead.
-
-## Results on real JDs (sample candidate)
+## Historical compact-mode results (sample candidate)
 
 | Job (real Indeed posting) | Exact-wording keyword match | Required keywords | ATS read-back |
 |---|---|---|---|
@@ -106,21 +70,9 @@ Safeguards against false keywords:
 Checked on all 202 stored postings: the most frequent new keywords were Software Engineering (counted as a soft skill),
 DevOps, Observability, Data Pipelines, RAG, AI Agents, Root Cause Analysis and Grafana.
 
-## Using an LLM for deeper rewrites
+## Model configuration
 
-Set `LLM_PROVIDER` and the Tailor page uses the model automatically; the report's "Rewritten by" line names it.
-
-- Anthropic: `LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=... LLM_MODEL=claude-sonnet-5-5`
-- Groq: `LLM_PROVIDER=groq GROQ_API_KEY=... GROQ_MODEL=openai/gpt-oss-120b` (put these in the git-ignored `.env`)
-
-The model rewrites each role's bullets with the role's allowed skills and the JD's spellings. It only proposes:
-every proposal is validated individually (same numbers, only that role's own skills, no new skills), and the text is
-reduced to characters the PDF font can print. The report's "Rewrites rejected by the honesty check" section lists
-anything refused and why. If the model call fails, the rule-based rewrite is used.
-
-Sample run (Aarav resume vs Infilect JD, Groq `openai/gpt-oss-120b`): exact-wording keywords 45.5% → 80.2%,
-required 9/12 → 11/12, ATS read-back passed, 11 bullets rewritten, 2 proposals rejected (skills not shown in that role).
-The rule-based rewriter scored 84.3% on the same pair with smaller wording changes.
+Use the existing `LLM_PROVIDER=groq` and `GROQ_API_KEY`, or `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`. Model selection uses the existing `GROQ_MODEL` or `LLM_MODEL` settings. The web app sends original bullet excerpts and mapped duties to the configured model on targeted requests. When both providers have credentials, the engine can switch after failure. Use `LLM_PROVIDER=offline` or CLI `--offline` for local writing. General optimization uses deterministic processing. Server startup uses the offline reader.
 
 ## Limits
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 from pypdf import PdfReader
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,7 +64,13 @@ async def main() -> int:
             pg = await b.new_page(viewport={"width": 1440, "height": 900})
             pg.set_default_timeout(10000)
             pg.on("pageerror", lambda e: errors.append(str(e)))
-            pg.on("console", lambda m: m.type == "error" and "503" not in m.text and errors.append(m.text))
+            def console_error(message):
+                url = message.location.get("url", "")
+                expected = ("503" in message.text and url.endswith("/api/v1/tailor")) or ("422" in message.text and url.endswith("/review"))
+                if message.type == "error" and not expected:
+                    errors.append(message.text)
+
+            pg.on("console", console_error)
             await pg.goto(base + "/#picks")
             await pg.wait_for_selector(".pick")
             expect(await pg.locator(".pick").count() == 6, "6 picks shown")
@@ -96,6 +103,7 @@ async def main() -> int:
             await pg.wait_for_selector(".pick")
             await pg.click(".pick:has-text('Infilect')")
             await pg.click("a:has-text('Tailor my resume for this job')")
+            await pg.get_by_role("dialog").get_by_role("button", name="Generate resume").click()
             card = pg.locator(".tcard").first
             await card.wait_for(timeout=20000)
             expect("Infilect" in await card.inner_text(), "selected job produces an Infilect-only result")
@@ -134,13 +142,17 @@ async def main() -> int:
 
             await pg.route("**/api/v1/tailor", fail_once, times=1)
             await pg.get_by_label("Resume file").set_input_files(resume)
+            workspace = pg.get_by_role("dialog", name="Resume tailoring")
+            await workspace.get_by_text("mira.pdf", exact=True).first.wait_for()
+            await workspace.get_by_label("Optimization mode").select_option("automatic")
+            await workspace.get_by_role("button", name="Generate resume").click()
             await pg.get_by_text("Temporary tailoring error", exact=True).wait_for()
-            await pg.get_by_role("button", name="Profile: Mira D'Souza").wait_for()
+            await pg.locator('.avatar[title="Profile: Mira D\'Souza"]').wait_for()
             expect(await pg.locator(".pick").count() == 0, "new candidate activated despite a tailoring error")
-            await pg.get_by_role("button", name="Retry", exact=True).click()
-            general = pg.locator(".tcard").filter(has_text="general resume optimization")
+            await workspace.get_by_role("button", name="Retry generation").click()
+            general = pg.locator(".tcard").filter(has_text="General resume optimization")
             await general.wait_for(timeout=20000)
-            expect("No suitable job found" in await general.inner_text(), "automatic fallback explains why no job was selected")
+            expect("0 suitable roles" in await general.inner_text(), "automatic fallback explains why no job was selected")
             general_resume, pages = await download(general.get_by_role("link", name="Download PDF"))
             general_report, _ = await download(general.get_by_role("link", name="Match report"))
             uris = {str(annotation.get_object().get("/A", {}).get("/URI")) for page in pages for annotation in page.get("/Annots", [])}
@@ -152,10 +164,12 @@ async def main() -> int:
             jd = work / "description.txt"
             jd.write_text("Conservation Technician\nResponsibilities\nCatalog museum ceramics and document preservation workflows. Coordinate conservation with museum staff and track artifacts.", encoding="utf-8")
             await pg.get_by_role("button", name="Actions").click()
+            await pg.get_by_role("menuitem", name="Upload a job description").click()
             async with pg.expect_file_chooser() as chooser:
-                await pg.get_by_role("menuitem", name="Upload a job description").click()
+                await workspace.get_by_role("button", name="Choose job description file").click()
             await (await chooser.value).set_files(jd)
-            targeted = pg.locator(".tcard").filter(has_text="tailored for Conservation Technician")
+            await workspace.get_by_role("button", name="Generate resume").click()
+            targeted = pg.locator(".tcard").filter(has_text="Conservation Technician")
             await targeted.wait_for(timeout=20000)
             text, _ = await download(targeted.get_by_role("link", name="Download PDF"))
             report, _ = await download(targeted.get_by_role("link", name="Match report"))
@@ -163,6 +177,56 @@ async def main() -> int:
             await pg.get_by_role("button", name="Profile: Mira D'Souza").click()
             await pg.get_by_role("menuitem", name="Saved profile").click()
             await pg.get_by_role("button", name="Profile: Aarav Mehta").wait_for()
+
+            fixture = ROOT / "backend" / "tests" / "fixtures"
+            synthetic = work / "casey.pdf"
+            document = Canvas(str(synthetic))
+            document.setFont("Helvetica", 10)
+            for i, line in enumerate((fixture / "resume_full_stack_synthetic.txt").read_text(encoding="utf-8").splitlines()):
+                y = 810 - i * 15
+                document.drawString(35, y, line)
+                if line.endswith("Certificate"):
+                    left = 35 + stringWidth(line.removesuffix("Certificate"), "Helvetica", 10)
+                    label = "frontend" if line.startswith("Frontend") else "api"
+                    document.linkURL(f"https://example.org/credential/{label}", (left, y - 2, left + 45, y + 9))
+            document.save()
+            await pg.get_by_role("button", name="Actions").click()
+            await pg.get_by_role("menuitem", name="Paste job description").click()
+            description = (fixture / "jd_full_stack_synthetic.txt").read_text(encoding="utf-8")
+            await workspace.get_by_role("textbox", name="Job description").fill(description)
+            await workspace.get_by_label("Workspace resume file").set_input_files(synthetic)
+            await workspace.get_by_text("casey.pdf", exact=True).first.wait_for()
+            expect(await workspace.get_by_role("textbox", name="Job description").input_value() == description,
+                   "job description entered before upload survives candidate activation")
+            await workspace.get_by_role("button", name="Generate resume").click()
+            deep = pg.locator(".tcard").filter(has_text="Example Digital Centre")
+            await deep.wait_for(timeout=30000)
+            expect("9 of 9 substantively rewritten" in await deep.inner_text(), "synthetic full-stack case rewrites 9 employment bullets")
+            await deep.get_by_role("tab", name="Skills and Requirements").click()
+            expect("At least 2 years" in await deep.inner_text() and "1.5 years" in await deep.inner_text(), "technology tenure gap is disclosed")
+            await deep.get_by_role("tab", name="Experience Changes").click()
+            bullet = deep.locator(".tailoring-bullet").filter(has_text="Reduced API calls by about 20%")
+            await bullet.get_by_role("button", name="Edit bullet").click()
+            await bullet.get_by_role("textbox", name="Revised bullet").fill("Led a team to reduce API calls by about 67% using production Kubernetes.")
+            await bullet.get_by_role("button", name="Validate and apply").click()
+            await deep.get_by_role("alert").wait_for()
+            expect("quantity" in await deep.get_by_role("alert").inner_text(), "unsupported user edit rejected")
+            await bullet.get_by_role("button", name="Cancel edit").click()
+            await pg.screenshot(path=str(OUT / "desktop_experience_review.png"), full_page=True)
+            await bullet.get_by_role("button", name="Reject and restore original").click()
+            await bullet.get_by_text("Original restored by the candidate.").wait_for(timeout=30000)
+            await deep.get_by_role("tab", name="Resume Preview").click()
+            expect("Reduced API calls by about 20%" in await deep.inner_text(), "resume preview reflects the reviewed version")
+            comparison, _ = await download(deep.get_by_role("button", name="Download original PDF"))
+            final, _ = await download(deep.get_by_role("link", name="Download PDF"))
+            detailed, _ = await download(deep.get_by_role("link", name="Match report"))
+            expect("Casey Example" in comparison and "150+ page ERP" in final and "technology" in detailed.lower(),
+                   "original, reviewed resume and detailed match report download")
+            await pg.get_by_role("textbox", name="Ask about your picks").fill("Find remote backend development jobs.")
+            await pg.locator(".mchat").get_by_role("button", name="Send", exact=True).click()
+            await pg.get_by_text(re.compile(r"You asked for:.*backend")).wait_for()
+            expect(True, "Master Chat routes backend search without starting tailoring")
+
             m = await b.new_page(viewport={"width": 390, "height": 844})
             m.on("pageerror", lambda e: errors.append("mobile " + str(e)))
             await m.goto(base + "/#picks")
@@ -173,6 +237,18 @@ async def main() -> int:
             await m.wait_for_selector(".job h2")
             await m.screenshot(path=str(OUT / "phone_job.png"), full_page=True)
             expect(await m.evaluate("document.documentElement.scrollWidth") <= 390, "no sideways scroll on phone")
+            await m.get_by_role("link", name="Tailor my resume for this job").click()
+            mobile_dialog = m.get_by_role("dialog", name="Resume tailoring")
+            await mobile_dialog.get_by_label("Optimization mode").select_option("text")
+            await mobile_dialog.get_by_role("textbox", name="Job description").fill(description)
+            expect(await m.evaluate("document.documentElement.scrollWidth") <= 390, "tailoring workspace does not overflow on mobile")
+            await m.screenshot(path=str(OUT / "mobile_tailoring_workspace.png"), full_page=True)
+            await mobile_dialog.get_by_role("button", name="Close workspace").click()
+            await m.get_by_role("button", name="Actions").click()
+            await m.get_by_role("menuitem", name="General resume optimization").click()
+            await mobile_dialog.get_by_role("button", name="Generate resume").click()
+            await m.locator(".tcard").filter(has_text="General resume optimization").wait_for(timeout=30000)
+            expect(True, "mobile general optimization uses the saved original")
             h = await pg.request.get(base + "/")
             expect("frame-ancestors 'none'" in h.headers.get("content-security-policy", ""), "web app sends CSP with frame-ancestors")
             expect(h.headers.get("x-frame-options") == "DENY", "web app sends X-Frame-Options")

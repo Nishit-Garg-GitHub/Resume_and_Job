@@ -77,7 +77,7 @@ def current_user(request: Request, s: Session = Depends(db.get_session)) -> User
     if not _PROFILE.fullmatch(selector):
         raise HTTPException(400, "Invalid profile selector.")
     token = visitor(request, s)
-    read_only = request.method == "GET" or request.url.path in _DEMO_READS
+    read_only = request.method == "GET" or request.url.path in _DEMO_READS or request.url.path.startswith("/api/v1/tailor/")
     if selector == "demo":
         private = s.get(User, profile_id(token, selector)) if token else None
         if private is not None:

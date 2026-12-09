@@ -307,3 +307,35 @@ button.pill:hover { border-color: #cbc2b0; }
 .kgroup .chips { margin: 0; }
 .chip.miss .rel { font-style: italic; opacity: .85; }
 @media (max-width: 640px) { .kgroup { flex-direction: column; gap: 2px; } .kgroup .kg-label { flex: none; } }
+.tailoring-dialog { width: min(640px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--ink); box-shadow: 0 16px 70px #221c1540; }
+.tailoring-dialog::backdrop { background: #221c1570; }
+.tailoring-dialog form { display: grid; gap: 12px; padding: 22px; }
+.tailoring-dialog header, .tailoring-bullet header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tailoring-dialog header h2 { margin: 0; }
+.tailoring-dialog fieldset { display: grid; gap: 14px; border: 0; margin: 0; padding: 0; }
+.tailoring-field { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tailoring-filename { flex: 1; min-width: 100px; overflow-wrap: anywhere; color: var(--mute); }
+.tailoring-label { display: grid; gap: 5px; font-weight: 600; }
+.tailoring-label :is(input, select, textarea) { width: 100%; min-width: 0; font: inherit; font-weight: 400; padding: 8px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.tailoring-label textarea { resize: vertical; }
+.tailoring-selection { border: 1px solid var(--line); padding: 9px 12px; border-radius: 9px; overflow-wrap: anywhere; }
+.tailoring-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
+.tailoring-tabs button { background: transparent; border: 0; cursor: pointer; font-size: 12px; padding: 7px 8px; border-bottom: 2px solid transparent; }
+.tailoring-tabs button[aria-selected="true"] { font-weight: 700; border-color: var(--ochre); }
+.tailoring-panel { overflow-wrap: anywhere; }
+.tailoring-panel p { margin: 4px 0 8px; }
+.tailoring-metrics, .tailoring-bullet dl { display: grid; grid-template-columns: minmax(85px, 1fr) minmax(0, 2fr); gap: 4px 12px; font-size: 12px; }
+.tailoring-metrics dt, .tailoring-bullet dt { font-weight: 600; }
+.tailoring-metrics dd, .tailoring-bullet dd { margin: 0; }
+.tailoring-bullet { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 6px 0; }
+.tailoring-bullet mark { background: var(--tint); color: var(--ink); }
+.tailoring-bullet ul { margin: 0; padding-left: 15px; }
+.tailoring-bullet .tailoring-label { margin-top: 8px; }
+.tailoring-requirements { list-style: none; padding: 0; }
+.tailoring-requirements li { padding: 6px 0; }
+.tailoring-requirements li > .chip { margin-right: 7px; }
+@media (max-width: 600px) {
+  .tailoring-dialog form { padding: 14px; }
+  .tailoring-bullet dl { grid-template-columns: 1fr; }
+  .tailoring-bullet dd { padding-bottom: 4px; }
+}

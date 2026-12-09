@@ -176,6 +176,14 @@ def parse(text: str) -> Resume:
             cur[2].append(l)
     contact_items = [c.strip() for line in contact for c in re.split(r"\s*[|·•]\s*|\s{2,}", line) if c.strip()]
     r = Resume(name=name, contact=contact_items, raw_text=text)
+    if len(contact) > 1 and re.fullmatch(r"[\w .&/+·()-]{3,90}", contact[0]) and re.search(
+        r"(?:developer|engineer|analyst|designer|scientist|manager|student|specialist|\s·\s)", contact[0], re.I
+    ):
+        r.headline = contact[0]
+        if contact_items and contact_items[0] == contact[0]:
+            r.contact = contact_items[1:]
+        else:
+            r.contact = [c.strip() for line in contact[1:] for c in re.split(r"\s*[|·•]\s*|\s{2,}", line) if c.strip()]
     for kind, label, body in blocks:
         r.order.append(kind if kind != "other" else label)
         if kind == "summary":

@@ -12,6 +12,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from ..models import User
+from ..tailor.jd import FAMILIES
 from . import picks as picks_svc
 
 SUGGESTIONS = [
@@ -71,9 +72,10 @@ class Ask:
     job_type: str = ""
     city: str = ""  # label, e.g. "Delhi NCR"
     places: set[str] = field(default_factory=set)  # city/location words that count for it
+    families: set[str] = field(default_factory=set)
 
     def any(self) -> bool:
-        return bool(self.pay_op or self.modes or self.job_type or self.places)
+        return bool(self.pay_op or self.modes or self.job_type or self.places or self.families)
 
 
 def _inr(x: float) -> str:
@@ -120,6 +122,10 @@ def parse_ask(q: str, cities: set[str]) -> Ask:
         a.job_type = "internship"
     elif re.search(r"full[- ]time|\bfte\b|permanent", q):
         a.job_type = "full_time"
+    if re.search(r"\b(?:find|show|search|look(?:ing)? for|want)\b", q) and re.search(r"\b(?:jobs?|roles?|internships?)\b", q):
+        a.families = {key for key, pattern in FAMILIES.items() if re.search(pattern, q, re.I)}
+        if len(a.families) > 1:
+            a.families.discard("software")
     for c in sorted(cities | set(_PLACES), key=len, reverse=True):
         if c and c not in ("india", "remote", "unknown") and re.search(rf"\b{re.escape(c)}\b", q):
             a.city, a.places = _PLACES.get(c, (c.title(), {c}))
@@ -130,6 +136,8 @@ def parse_ask(q: str, cities: set[str]) -> Ask:
 def _asked(p: dict, a: Ask) -> tuple[bool, list[str]]:
     """(still possible, what can't be confirmed). A stated value that breaks the ask rules the job out; an unstated one doesn't."""
     unsure = []
+    if a.families and not any(re.search(FAMILIES[key], p["title"], re.I) for key in a.families):
+        return False, []
     if a.pay_op:
         hi = p.get("pay_max_month")
         if hi is None:
@@ -157,6 +165,9 @@ def _asked(p: dict, a: Ask) -> tuple[bool, list[str]]:
 
 def _answer_ask(shown: list[dict], a: Ask) -> dict:
     asked = []
+    if a.families:
+        labels = {"ai_ml": "AI/ML", "data_science": "data science", "full_stack": "full stack"}
+        asked.append(" or ".join(labels.get(key, key) for key in sorted(a.families)))
     if a.pay_op:
         asked.append(("pay above " if a.pay_op == "min" else "pay up to ") + a.pay_words)
     if a.modes:

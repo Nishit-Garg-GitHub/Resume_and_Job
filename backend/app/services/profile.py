@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from ..llm import Reader
 from ..llm.grounding import grounded
 from ..llm.vocab import canon_skill
-from ..models import ProfileFact, User
+from ..models import ProfileFact, ResumeDocument, User
 
 SCALARS = ("name", "location", "degree", "institution", "grad_year", "year_of_study", "cgpa")
 
@@ -51,7 +51,8 @@ def pdf_to_text(data: bytes) -> str:
     return pdf_text(data)
 
 
-def ingest_resume(s: Session, user_id: str, text: str, reader: Reader, links: list[dict] | None = None) -> dict:
+def ingest_resume(s: Session, user_id: str, text: str, reader: Reader, links: list[dict] | None = None,
+                  filename: str | None = None, pdf: bytes | None = None) -> dict:
     """Parse a resume. Fields without verbatim evidence are dropped and listed, never stored."""
     out = reader.parse_resume(text) or {}
     u = get_user(s, user_id)
@@ -87,6 +88,14 @@ def ingest_resume(s: Session, user_id: str, text: str, reader: Reader, links: li
             dropped.append(f"skill: {sk['name']}")
     flags = [f"Check your resume: {f['issue']}" for f in (out.get("flags") or []) if isinstance(f, dict) and grounded(f.get("evidence"), text)]
     u.resume_text, u.unconfirmed, u.resume_links = text, dropped + flags, links or []
+    document = s.get(ResumeDocument, user_id)
+    if filename:
+        if document is None:
+            s.add(ResumeDocument(user_id=user_id, filename=filename, pdf=pdf))
+        else:
+            document.filename, document.pdf = filename, pdf
+    elif document is not None:
+        s.delete(document)
     s.commit()
     name = out.get("name") or {}
     return {"stored": stored, "skills": n_sk, "dropped": dropped, "flags": flags, "reader": reader.name,

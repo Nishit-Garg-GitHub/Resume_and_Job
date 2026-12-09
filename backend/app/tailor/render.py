@@ -118,12 +118,18 @@ def _bullet(text: str, st, links: dict[str, str] | None = None) -> Paragraph:
 
 
 def _heading(t: str, st) -> list:
-    return [Paragraph(escape(t.upper()), st["h"]), HRFlowable(width="100%", thickness=0.5, color=INK, spaceBefore=1, spaceAfter=3)]
+    title = Paragraph(escape(t.upper()), st["h"])
+    rule = HRFlowable(width="100%", thickness=0.5, color=INK, spaceBefore=1, spaceAfter=3)
+    title.keepWithNext = rule.keepWithNext = True
+    return [title, rule]
 
 
 def _story(r, st, base: float) -> list:
     gap = st["gap"]
-    f: list = [Paragraph(escape(r.name), st["name"]), Paragraph(markup("  |  ".join(r.contact), r.links), st["contact"])]
+    f: list = [Paragraph(escape(r.name), st["name"])]
+    if r.headline:
+        f.append(Paragraph(markup(r.headline, r.links, auto=False), st["sub"]))
+    f.append(Paragraph(markup("  |  ".join(r.contact), r.links), st["contact"]))
     if r.summary:
         f += _heading("Summary", st) + [Paragraph(markup(r.summary, r.links, auto=False), st["body"])]
     if r.skills:
@@ -152,7 +158,8 @@ def _story(r, st, base: float) -> list:
     for heading, lines in r.other.items():
         f += _heading(heading.title() if heading.isupper() else heading, st)
         for l in lines:
-            f.append(Paragraph(markup(l[2:], r.links), st["bullet"], bulletText="•") if l.startswith("• ") else Paragraph(markup(l, r.links), st["body"]))
+            associated = r.links | r.line_links.get(l, {})
+            f.append(Paragraph(markup(l[2:], associated), st["bullet"], bulletText="•") if l.startswith("• ") else Paragraph(markup(l, associated), st["body"]))
     return f
 
 
@@ -233,6 +240,19 @@ def report_pdf(res, scores: dict, check: dict, files: dict, general: bool = Fals
     heading = f"General resume optimization: {res.resume.name}" if general else f"Match report: {res.resume.name} → {jd.title}{' at ' + jd.company if jd.company else ''}"
     f: list = [Paragraph(escape(heading), st["t"]),
                Paragraph(escape(f"Tailored by {res.reader}. Output: {files.get('resume', '')}"), st["s"]), Spacer(1, 8)]
+    if res.execution:
+        run = res.execution
+        f += [Paragraph("Processing and evidence review", st["h"]), Paragraph(escape(
+            f"Configured provider {run['configured_provider']}. Accepted rewrite provider {run['provider_used']}. "
+            f"Model {run['model'] or 'none'}. {len(res.decisions)} bullets reviewed and {run['substantive_changes']} substantively rewritten. "
+            f"{run['validation_rejections']} rejected proposals and {run['refinement_attempts']} refinement attempts. "
+            f"Rewrite processing {run['elapsed_ms']} ms. {run['fallback_reason']}"), st["b"])]
+    if res.qualifications:
+        f.append(Paragraph("Job requirements and evidence", st["h"]))
+        for q in res.qualifications:
+            f.append(Paragraph(escape(f"{q['priority'].title()} · {q['status'].replace('_', ' ')}: {q['evidence']}"), st["b"]))
+            if q["reason"]:
+                f.append(Paragraph(escape(q["reason"]), st["s"]))
 
     def bar(label, before, after):
         w = 120 * mm
@@ -282,10 +302,17 @@ def report_pdf(res, scores: dict, check: dict, files: dict, general: bool = Fals
             f.append(Paragraph(escape(f"• {s.kw.surface}{' (required)' if s.kw.required else ''}: the JD says \"{s.kw.jd_line[:140]}\""
                                       + (f" Related in your resume, not the same skill: {near}." if near else "")), st["b"]))
 
-    f.append(Paragraph("What changed in your bullets", st["h"]))
-    if not res.bullet_changes:
+    f.append(Paragraph("Bullet decisions", st["h"]))
+    if not res.bullet_changes and not res.decisions:
         f.append(Paragraph("No bullet changes were needed.", st["b"]))
-    for before, after, notes in res.bullet_changes:
+    for item in res.decisions:
+        f.append(Paragraph(escape(f"{item['bullet_id']} | {item['entry']} | {item['change_type'].replace('_', ' ')}"), st["s"]))
+        f.append(Paragraph(escape(f"Original: {item['original_text']}"), st["b"]))
+        if item["change_type"] != "retained":
+            f.append(Paragraph(escape(f"Revised: {item['rewritten_text']}"), st["b"]))
+        f.append(Paragraph(escape(f"{item['change_reason']} {item['validation_status'].replace('_', ' ')}."
+                                   + (" Rejected variant: " + item["rejected_rewrite"] if item["rejected_rewrite"] else "")), st["s"]))
+    for before, after, notes in ([] if res.decisions else res.bullet_changes):
         f.append(KeepTogether([Paragraph(f'<font color="#777777">Before:</font> {escape(before)}', st["b"]),
                                Paragraph(f'<font color="#1d2bd8">After:</font> {escape(after)}', st["b"]),
                                Paragraph(escape("; ".join(notes)), st["s"]), Spacer(1, 5)]))

@@ -32,6 +32,13 @@ def assign(r: Resume, links: list[dict]) -> Resume:
         if not line:
             r.unplaced_links.append(lk)
             continue
+        other_line = next((text for lines in r.other.values() for text in lines
+                           if anchor and _n(anchor) in _n(text) and (line in _n(text) or _n(text) in line)), None)
+        if other_line is not None:
+            label = re.search(re.escape(anchor), other_line, re.I)
+            if label:
+                r.line_links.setdefault(other_line, {})[label[0]] = uri
+                continue
         if anchor and contact and _n(anchor) in contact and (line in contact or contact in line):
             r.links.setdefault(anchor, uri)
             continue
@@ -45,7 +52,7 @@ def assign(r: Resume, links: list[dict]) -> Resume:
         if b is not None:
             b.links.setdefault(anchor, uri)
             continue
-        rest = _n(" ".join([r.summary, *(" ".join(v) for v in r.skills.values()), *(" ".join(v) for v in r.other.values())]))
+        rest = _n(" ".join([r.summary, r.headline, *(" ".join(v) for v in r.skills.values())]))
         if anchor and _n(anchor) in rest:
             r.links.setdefault(anchor, uri)
         else:

@@ -79,16 +79,17 @@ falls back to the rules if the API fails; it is covered by fake-client tests, no
 
 ## Resume tailoring
 
-Resume PDF + job description PDF → tailored, ATS-friendly resume PDF + match report PDF. Rewrites and reorders
-what you've actually done in the job's own words; never adds a skill, tool or number you don't have.
+The tailoring workspace accepts an original resume and a target job from Picks, pasted text, a supported employer URL, or a PDF,
+DOCX, or TXT job description. It can also optimize a resume generally. Generate a tailored PDF and a match report, then review
+individual bullet decisions before downloading. Custom edits are checked again against the original bullet.
 
 ```bash
 cd backend && python -m app.tailor ../samples/sample_resume_aarav.pdf ../samples/sample_jd_infilect.pdf --company Infilect --out ../samples/out
 ```
 
-On the sample: exact-wording keyword match 40% → 78%, required keywords 9/12 → 11/12, ATS read-back passed.
-With `LLM_PROVIDER=groq` (or anthropic) the model proposes bullet rewrites and the same honesty rules validate each one.
-Also at `POST /api/v1/tailor` and inside the app's **Master chat**. Details: [docs/TAILORING.md](docs/TAILORING.md).
+With `LLM_PROVIDER=groq` or `anthropic`, the configured provider writes and reviews batched proposals. Another provider with
+configured credentials can serve as a fallback. The report labels deterministic output, records provider and review details,
+and explains retained bullets. Keyword coverage measures overlap with the posting. [Tailoring details](docs/TAILORING.md)
 
 Master chat saves and activates a separate profile from the original PDF or text resume before requesting a tailored version.
 Picks use that original resume. Use the avatar to switch between profiles created in the same browser session.
@@ -97,10 +98,9 @@ When no target qualifies, the result is labeled **General resume optimization** 
 missing employer descriptions, blocked by requirements or preferences, or had insufficient overlap. A failed tailoring request can
 be retried from the chat using the saved resume.
 
-Use **Tailor my resume for this job**, paste a supported employer URL or job description, or select **Upload a job description**
-in the chat's Actions menu. The result shows the ATS read-back, job-specific keyword evidence, and links to download the resume
-and match report. Automatic relevance weights tools shown in projects and experience against the posting's responsibilities and
-requirements. Related tools contribute partial credit. Set `RELEVANCE_MIN_COVERAGE` and `RELEVANCE_MIN_SKILLS` to tune selection.
+Use **Tailor my resume for this job** or choose a source in the Actions menu. The workspace confirms the resume and target before
+generation. Explicit tailoring can report eligibility gaps for a job that is set aside. Automatic relevance weights demonstrated
+tools and permits partially related skills as ranking evidence. Set `RELEVANCE_MIN_COVERAGE` and `RELEVANCE_MIN_SKILLS` to tune selection.
 
 Keywords are grouped by **skill cluster** (DevOps & SRE, Databases, AI & ML ...) from a skill knowledge graph
 (`backend/app/data/skill_knowledge_graph.csv`, about 1,450 cluster links, 65 aliases). The graph also widens the vocabulary
@@ -108,16 +108,16 @@ from about 120 hand-checked skills to about 1,340, and marks a missing keyword w
 ("MySQL · you have PostgreSQL", "Azure · you have AWS"). That is a hint, never added to the resume. Details:
 [docs/TAILORING.md](docs/TAILORING.md#skill-knowledge-graph).
 
-The web app targets one page and allows extra pages when needed to retain dates, metrics, projects, achievements and safe clickable
-links. Job-specific tailoring reorders existing evidence and uses recognized alternate spellings from the posting. General optimization
-focuses on ATS formatting. The standalone CLI also retains its compact layout option. [Tailoring details](docs/TAILORING.md#what-it-does)
+The web app targets one page and allows extra pages when needed to retain dates, metrics, projects, achievements and clickable
+links. The result includes a role-specific headline and summary where the evidence supports them. General optimization focuses on
+writing clarity and ATS formatting. The CLI supports `--compact` for the previous compact layout and `--offline` for local-only writing.
 
 **Paste a job link** into the chat to tailor for any posting, not only the ones in your picks. The app reads the posting
 from the employer's own job board (Greenhouse, Lever, Ashby, Workday and SmartRecruiters public APIs, where a 404 means the
 posting is closed), else from the schema.org JobPosting data most career sites embed, else from the page's readable text.
 The card says which ("read via page (JobPosting data)"). LinkedIn, Indeed, Glassdoor and Naukri links are not fetched,
 because their terms forbid automated access: the chat asks you to paste the description, or the company's own careers link
-from the Apply button. Pasting the description text (400+ characters) works the same way. Pages that only load with
+from the Apply button. Use the workspace text area to paste the full description. Pages that only load with
 JavaScript, or need a login, get the same "paste the description" answer. The server only opens public http(s) addresses on
 ports 80/443 and re-checks every redirect. Regular pages are capped at 2 MB. The public Ashby board API has a separate bounded
 limit because it returns the entire employer board in one response (`backend/app/tailor/joblink.py`).

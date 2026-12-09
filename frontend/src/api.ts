@@ -86,7 +86,25 @@ const json = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+export interface BulletDecision {
+  bullet_id: string; section: "experience" | "projects"; entry: string;
+  original_text: string; rewritten_text: string; matched_requirement_ids: string[]; supporting_evidence_ids: string[];
+  change_reason: string; validation_status: string; change_type: "retained" | "copy_edit" | "substantive_rewrite";
+  relevance_before: number; relevance_after: number; processing_mode: string; rejected_rewrite: string;
+}
+
 export interface TailorOut {
+  draft: { id: string; version: number } | null;
+  resume_version: string;
+  original_pdf_available: boolean;
+  listing_warning: string | null;
+  headline: string;
+  pages: number;
+  job_family: string;
+  seniority: string;
+  execution: { configured_provider: string; provider_used: string; model: string; generation_batches: number; validation_rejections: number; refinement_attempts: number; fallback_reason: string; elapsed_ms: number; substantive_changes: number };
+  decisions: BulletDecision[];
+  requirements: { id: string; kind: string; priority: string; evidence: string; skills: string[]; min_years: number | null; status: string; reason: string }[];
   mode: "targeted" | "general";
   diagnostics: { checked: number; unavailable: number; missing_description: number; eligibility_conflicts: number; eligibility_unconfirmed: number; insufficient_overlap: number; suitable: number } | null;
   files: { resume: { name: string; pdf_base64: string }; report: { name: string; pdf_base64: string } };
@@ -115,7 +133,15 @@ export interface TailorOut {
 export const api = {
   sampleResume: () => fetch(BASE + "/api/v1/sample/resume").then((r) => r.text()),
   loadSample: () => req<{ stored: string[]; skills: number }>("/api/v1/me/sample", { method: "POST" }),
-  tailor: (f: FormData) => req<TailorOut>("/api/v1/tailor", { method: "POST", body: f }),
+  tailor: (f: FormData, signal?: AbortSignal) => req<TailorOut>("/api/v1/tailor", { method: "POST", body: f, signal }),
+  reviewTailor: (draft: NonNullable<TailorOut["draft"]>, bullet_id: string, action: "accept" | "restore" | "edit" | "regenerate", text = "") =>
+    req<TailorOut>(`/api/v1/tailor/${draft.id}/review`, json("POST", { version: draft.version, bullet_id, action, text })),
+  originalResume: async () => {
+    await ensureSession();
+    const response = await fetch(BASE + "/api/v1/me/resume/original", { credentials: "include", headers: { "X-User-Id": uid() } });
+    if (!response.ok) throw new Error("The original PDF is unavailable in this profile.");
+    return response.blob();
+  },
   inbox: (all: boolean) => req<Inbox>(`/api/v1/me/inbox?include_set_aside=${all}`),
   outcome: (id: number, stage: string) => req<{ job_id: number; stage: string }>(`/api/v1/jobs/${id}/outcome`, json("POST", { stage })),
   job: (id: number) => req<Pick>(`/api/v1/jobs/${id}`),

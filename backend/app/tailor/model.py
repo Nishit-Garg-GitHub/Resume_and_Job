@@ -53,6 +53,8 @@ class Resume:
     links: dict[str, str] = field(default_factory=dict)         # contact line, summary, skills and other sections: anchor -> URL
     unplaced_links: list[dict] = field(default_factory=list)    # links whose text couldn't be found (reported, never silently lost)
     source_links: list[dict] = field(default_factory=list)      # every link in the uploaded PDF
+    headline: str = ""
+    line_links: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def all_text(self) -> str:
         return self.raw_text
@@ -76,3 +78,16 @@ class JobDescription:
     company: str
     text: str
     keywords: list[Keyword]
+    requirements: list[JobRequirement] = field(default_factory=list)
+    family: str = ""
+    seniority: str = ""
+
+
+@dataclass(frozen=True)
+class JobRequirement:
+    id: str
+    kind: str
+    priority: str
+    evidence: str
+    skills: tuple[str, ...] = ()
+    min_years: float | None = None

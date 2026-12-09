@@ -93,4 +93,5 @@ export interface Me {
   facts: Fact[];
   unconfirmed: string[];
   has_resume: boolean;
+  resume_filename?: string | null;
 }

@@ -57,6 +57,10 @@ class TailorResult:
     dropped: list[str] = field(default_factory=list)
     reader: str = "offline-rules"
     summary_note: str = ""   # how the summary was made: written, tailored from yours, or rewritten by the model
+    evidence: list[dict] = field(default_factory=list)
+    decisions: list[dict] = field(default_factory=list)
+    execution: dict = field(default_factory=dict)
+    qualifications: list[dict] = field(default_factory=list)
 
 
 def nums(s: str) -> set[str]:
@@ -189,7 +193,9 @@ def claude_bullets(client, model: str, jd: JobDescription, entry: Entry, allowed
 
 # ------------------------------------------------------------------ main
 def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = None, claude=None, model: str = "",
-           preserve_content: bool = False, general: bool = False) -> TailorResult:
+           preserve_content: bool = False, general: bool = False, writers: list | None = None,
+           configured_provider: str = "offline", overrides: dict[str, str] | None = None,
+           regenerate: str | None = None, prior: dict | None = None) -> TailorResult:
     r = copy.deepcopy(resume)
     kws = {k.name: k for k in jd.keywords}
     body = r.raw_text
@@ -207,20 +213,68 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
     using_model = claude is not None and not preserve_content
     res = TailorResult(r, jd, [], supported, reader=(getattr(claude, "label", None) or f"anthropic:{model}") if using_model else "offline-rules")
 
+    if preserve_content:
+        from .intelligence import improve
+        from .qualifications import assessments, candidate_summary
+
+        res.evidence, res.decisions, res.execution = improve(r, jd, writers or [], configured_provider, general, overrides, regenerate, prior)
+        used = res.execution["provider_used"]
+        res.reader = f"{used}:{res.execution['model']}" if used != "offline" else "offline-rules"
+        r.headline, r.summary, res.summary_note = candidate_summary(resume, jd, general, res.evidence)
+        res.qualifications = assessments(resume, jd, conf, res.evidence)
+        res.bullet_changes = [(row["original_text"], row["rewritten_text"], [row["change_reason"]])
+                              for row in res.decisions if row["change_type"] != "retained"]
+        res.rejected = [(row["original_text"], "", row["rejected_rewrite"]) for row in res.decisions if row["rejected_rewrite"]]
+    else:
+        _legacy_bullets(res, kws, have, claude, model)
+        r.summary, res.summary_note = build_summary(r, jd, kws, supported, resume.summary, claude, model, general)
+
+    r.projects.sort(key=lambda e: -e.score)
+    skill_support = have | conf if preserve_content else supported
+    r.skills = build_skills(r, kws, skill_support, conf)
+    if preserve_content:
+        seen = set()
+        for category, items in r.skills.items():
+            keep = []
+            for item in items:
+                names = kb.find(item)
+                key = next(iter(names)).lower() if len(names) == 1 and re.fullmatch(r"[\w.+# /-]+", item) else item.lower()
+                if key not in seen:
+                    seen.add(key)
+                    keep.append(item)
+            r.skills[category] = keep
+        r.skills = {category: items for category, items in r.skills.items() if items}
+
+    for k in jd.keywords:
+        if k.name in have:
+            ev = next((m.group(0) for m in kb.BY_NAME[k.name.lower()].pattern.finditer(resume.raw_text)), k.name)
+            st = "present" if ev.lower() == k.surface.lower() or kb.BY_NAME[k.name.lower()].category not in PROPER else "renamed"
+            res.statuses.append(KeywordStatus(k, st, ev))
+        elif k.name in implied:
+            res.statuses.append(KeywordStatus(k, "implied", implied[k.name]))
+        elif k.name in conf:
+            res.statuses.append(KeywordStatus(k, "confirmed", "you confirmed it"))
+        else:
+            res.statuses.append(KeywordStatus(k, "missing", related=kb.related(k.name, have)))
+    return res
+
+
+def _legacy_bullets(res: TailorResult, kws: dict[str, Keyword], have: set[str], claude, model: str) -> None:
+    r, jd = res.resume, res.jd
+
     surfaced: set[str] = set()
     for section in (r.experience, r.projects):
         for e in section:
             own = skills_in(entry_text(e))
             allowed = own | set(kb.implied_by(own))
             proposals = {}
-            if claude is not None and e.bullets and not preserve_content:
+            if claude is not None and e.bullets:
                 try:
                     proposals = claude_bullets(claude, model, jd, e, allowed, kws)
                 except Exception as ex:  # network/API trouble: fall back, note it once
                     res.rejected.append(("(all bullets)", "", f"Model call failed: {type(ex).__name__}"))
             for i, b in enumerate(e.bullets):
-                safe, notes = (b.original, []) if preserve_content and b.links else offline_rewrite(
-                    b.original, kws, allowed, surfaced, have, preserve_content)
+                safe, notes = offline_rewrite(b.original, kws, allowed, surfaced, have)
                 text = safe
                 if i in proposals:
                     why = validate(b.original, proposals[i], allowed)
@@ -235,7 +289,7 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
                     res.bullet_changes.append((b.original, text, notes))
             e.bullets.sort(key=lambda x: -x.score)
             e.score = score(entry_text(e) + " " + " ".join(b.text for b in e.bullets), kws)
-            if e.section == "projects" and e.tech and not preserve_content:
+            if e.section == "projects" and e.tech:
                 items = [t.strip() for t in e.tech.split(",") if t.strip()]
                 def rank(t: str) -> float:
                     return -max((kws[n].weight for n in kb.find(t) if n in kws), default=0)
@@ -247,28 +301,6 @@ def tailor(resume: Resume, jd: JobDescription, confirmed: list[str] | None = Non
                     renamed.append(t)
                 e.tech = ", ".join(renamed)
 
-    # projects: most relevant first. All are kept; the renderer leaves out the least relevant only if the page won't fit.
-    r.projects.sort(key=lambda e: -e.score)
-
-    r.skills = build_skills(r, kws, supported, conf)
-    if preserve_content and resume.summary:
-        r.summary, how = resume.summary, "Kept the original summary."
-    else:
-        r.summary, how = build_summary(r, jd, kws, supported, resume.summary, None if preserve_content else claude, model, general)
-    res.summary_note = how
-
-    for k in jd.keywords:
-        if k.name in have:
-            ev = next((m.group(0) for m in kb.BY_NAME[k.name.lower()].pattern.finditer(resume.raw_text)), k.name)
-            st = "present" if ev.lower() == k.surface.lower() or kb.BY_NAME[k.name.lower()].category not in PROPER else "renamed"
-            res.statuses.append(KeywordStatus(k, st, ev))
-        elif k.name in implied:
-            res.statuses.append(KeywordStatus(k, "implied", implied[k.name]))
-        elif k.name in conf:
-            res.statuses.append(KeywordStatus(k, "confirmed", "you confirmed it"))
-        else:
-            res.statuses.append(KeywordStatus(k, "missing", related=kb.related(k.name, have)))
-    return res
 
 
 CATS = [("Languages", {"language"}), ("Frameworks & Libraries", {"framework", "ml"}), ("Databases", {"database"}),
