@@ -48,6 +48,10 @@ MAX_MODEL_BULLETS = 32
 BATCH = 8
 MAX_MODEL_CALLS = 12
 MAX_MODEL_SECONDS = 65
+INDEPENDENT_ACTION = re.compile(
+    r";|\band\s+(?:applied|employed|used|introduced|configured|added|implemented|integrated|deployed|adopted|tested)\b",
+    re.I,
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -84,6 +88,24 @@ def _counted_objects(text: str) -> Counter:
     """Keep explicit counts attached to the thing that is counted."""
     return Counter((next(iter(_metrics(m[0].split()[0])), ""), m[1].lower().rstrip("s"))
                    for m in re.finditer(r"\b\d[\d,]*\+\s+([a-zA-Z]+)", text))
+
+
+def _method_attribution(original: str, candidate: str) -> bool:
+    """Preserve named methods linked to a measured result in a single original clause."""
+    candidate_clauses = INDEPENDENT_ACTION.split(candidate)
+    for clause in INDEPENDENT_ACTION.split(original):
+        method = re.search(r"\b(?:using|through|via)\s+(.+)$", clause, re.I)
+        quantities = _metrics(clause)
+        if not method or not quantities:
+            continue
+        terms = [_terms(part) for part in re.split(r",\s*|\s+and\s+", method[1], flags=re.I)]
+        methods = [words for words in terms if words]
+        if len(methods) < 2:
+            continue
+        related = [_terms(part) for part in candidate_clauses if quantities <= _metrics(part)]
+        if not any(all(len(words & part) * 2 >= len(words) for words in methods) for part in related):
+            return False
+    return True
 
 
 def _new_claims(original: str, candidate: str) -> list[str]:
@@ -210,6 +232,8 @@ def guard(ev: Evidence, candidate: str, links: dict[str, str]) -> str | None:
         return "The quantity, unit, approximation, or duration changed."
     if _counted_objects(ev.text) != _counted_objects(candidate):
         return "A count was moved to a different object."
+    if not _method_attribution(ev.text, candidate):
+        return "The rewrite changes which documented methods contributed to a measured result."
     for key, before in _metric_context(ev.text).items():
         after = _metric_context(candidate).get(key, set())
         if before and not before & after:
@@ -319,6 +343,7 @@ Lead with the most relevant supported action or result. Prefer one concise, conc
 matters more than keyword count. Preserve all material facts, scope, quantities, qualifiers, technology, responsibility and outcomes.
 Keep the same artifact and purpose. Reusable components alone do not establish a component library or design system.
 An artifact's existing property is not a candidate action. Using centralized interceptors does not establish centralizing them.
+Preserve which methods contributed to a measured outcome. Keep them together when the original attributes an outcome jointly.
 Use this bullet as the sole source of candidate claims. Job duties only guide emphasis. Avoid invented stakeholders, environments,
 leadership, outcomes or generic adjectives. Leave already excellent bullets alone. Feedback describes earlier rejected variants.
 Return a JSON object with proposals, each with exactly bullet_id, text, reason. Omit bullets you cannot improve truthfully.

@@ -74,6 +74,8 @@ def test_deloitte_style_regression_and_hyperlink_destinations():
     ("Converted Figma designs into reusable Next.js components.", "Transformed Figma mockups into a library of reusable Next.js components."),
     ("Updated reusable page templates using React and CSS.", "Refactored page templates with React and CSS to create reusable components."),
     ("Reduced API calls using centralized Axios interceptors.", "Reduced API calls by centralizing Axios interceptors."),
+    ("Reduced API calls by about 20% using React Query caching and centralized Axios interceptors.",
+     "Applied React Query caching to cut API calls by roughly 20% and employed shared Axios interceptors for consistent request handling."),
     ("Reduced API calls by about 20%.", "Reduced API calls by 20%."),
     ("Built 15+ websites and a prototype for 2+ projects.", "Built 15+ projects and a prototype for 2+ websites."),
 ])
