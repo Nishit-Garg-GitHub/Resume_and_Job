@@ -71,6 +71,7 @@ def test_deloitte_style_regression_and_hyperlink_destinations():
     ("Integrated REST APIs into a project.", "Designed and implemented enterprise REST APIs for a project."),
     ("Supported two engineers who developed tests.", "Developed tests and supported two engineers in production."),
     ("Built dashboards using PostgreSQL.", "Built dashboards using MySQL."),
+    ("Converted Figma designs into reusable Next.js components.", "Transformed Figma mockups into a library of reusable Next.js components."),
     ("Reduced API calls by about 20%.", "Reduced API calls by 20%."),
     ("Built 15+ websites and a prototype for 2+ projects.", "Built 15+ projects and a prototype for 2+ websites."),
 ])
